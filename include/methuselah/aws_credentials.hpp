@@ -1,5 +1,6 @@
 #pragma once
 
+#include "methuselah/failure.hpp"
 #include "methuselah/secure_memory.hpp"
 
 #include <ctime>
@@ -9,8 +10,6 @@
 #include <utility>
 
 namespace methuselah {
-
-struct AwsParseResult;
 
 // Credentials in the format AWS CLI's `credential_process` expects.
 //
@@ -54,7 +53,7 @@ public:
   // a short reason, and the parsed credentials. On failure `credentials` is
   // empty. Credentials that have expired, or expire within 15 minutes of
   // `now` (the CLI would re-run the helper on every call), are refused.
-  [[nodiscard]] static AwsParseResult
+  [[nodiscard]] static Result<AwsCredentials>
   parse(std::string_view text, std::time_t now = std::time(nullptr));
 
   // {"Version":1,"AccessKeyId":...} followed by a newline, in guarded memory.
@@ -78,15 +77,6 @@ private:
   SecureString secret_access_key_;
   SecureString session_token_;
   std::string expiration_;
-};
-
-// Outcome of AwsCredentials::parse(): a standard error condition plus a short
-// reason, mirroring SecurityVerdict, together with the parsed credentials.
-// `reason` is a view and owns nothing, so it must outlive the result.
-struct AwsParseResult {
-  std::errc result = std::errc::io_error;
-  std::string_view reason{};
-  AwsCredentials credentials;
 };
 
 } // namespace methuselah

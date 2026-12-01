@@ -77,8 +77,9 @@ constexpr std::array<FieldSpec, 3> kFields = {{
 
 constexpr std::size_t kJsonOverhead = 512;
 
-AwsParseResult invalid(std::string_view reason) {
-  return {std::errc::invalid_argument, reason, {}};
+Result<AwsCredentials> invalid(std::string_view reason) {
+  return {boost::system::in_place_error,
+          Failure{std::errc::invalid_argument, reason}};
 }
 
 // Strict "YYYY-MM-DDTHH:MM:SSZ". Returns the instant as UTC epoch seconds.
@@ -169,7 +170,8 @@ std::string_view expiry_problem(std::string_view expiration, bool have_expiry,
 
 } // namespace
 
-AwsParseResult AwsCredentials::parse(std::string_view text, std::time_t now) {
+Result<AwsCredentials> AwsCredentials::parse(std::string_view text,
+                                             std::time_t now) {
   AwsCredentials creds;
   // Parsed straight into the wiped-on-destruction members, so no secret is
   // ever copied into temporary storage that would outlive an error return.
@@ -224,7 +226,7 @@ AwsParseResult AwsCredentials::parse(std::string_view text, std::time_t now) {
     return invalid(problem);
   }
 
-  return {std::errc{}, "ok", std::move(creds)};
+  return Result<AwsCredentials>(std::move(creds));
 }
 
 SecureString AwsCredentials::to_credential_process_json() const {

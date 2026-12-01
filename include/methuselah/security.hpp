@@ -67,6 +67,42 @@ struct TrustedFileContent {
   std::string data; // only meaningful when status == ok
 };
 
+// The verdict a caller reports for each way read_trusted_file() can fail, so
+// the status-to-verdict mapping lives in one switch instead of one per caller.
+// SecurityVerdict only accepts string literals, so each caller supplies a
+// constexpr table whose entries are built from literals; that keeps the
+// "no dangling reason" guarantee.
+struct TrustedFileVerdicts {
+  SecurityVerdict cannot_inspect;
+  SecurityVerdict untrusted;
+  SecurityVerdict cannot_open;
+  SecurityVerdict cannot_read;
+  SecurityVerdict too_large;
+
+  // The verdict for a failing status. nullptr for `ok` and `absent`: those
+  // are not failures, and what an absent file means is the caller's decision.
+  [[nodiscard]] constexpr const SecurityVerdict *
+  failure(TrustedFileContent::Status status) const noexcept {
+    using Status = TrustedFileContent::Status;
+    switch (status) {
+    case Status::ok:
+    case Status::absent:
+      return nullptr;
+    case Status::cannot_inspect:
+      return &cannot_inspect;
+    case Status::untrusted:
+      return &untrusted;
+    case Status::cannot_open:
+      return &cannot_open;
+    case Status::cannot_read:
+      return &cannot_read;
+    case Status::too_large:
+      return &too_large;
+    }
+    return &cannot_inspect; // unreachable; fail closed if the enum grows
+  }
+};
+
 class Security {
 public:
   Security() = default;
@@ -110,6 +146,10 @@ public:
   // Verifies that the supplied process is an untampered AWS CLI v2 owned by
   // root or the dedicated service account (see AwsCliVerifier).
   [[nodiscard]] SecurityVerdict verify_aws(pid_t pid) const;
+
+  // Verifies that the supplied process is an untampered Docker CLI owned by
+  // root or the dedicated service account (see DockerCliVerifier).
+  [[nodiscard]] SecurityVerdict verify_docker(pid_t pid) const;
 };
 
 } // namespace methuselah

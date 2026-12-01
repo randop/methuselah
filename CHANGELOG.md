@@ -5,6 +5,176 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] - 2026-11-26
+
+### Added
+- `--macro=docker`: a read-only Docker credential helper, also selected when
+  the program is invoked as `docker-credential-methuselah`. It answers `get`
+  and `list`; `store` and `erase` are refused. Credentials stay in the
+  GPG-encrypted file mapped by the `[docker:<server>]` section of
+  `~/.config/pinentry.methuselah` and are written as the JSON document the
+  helper protocol expects. Registry names are matched exactly, without the
+  scheme or a trailing slash, by host, and through Docker Hub's
+  `docker.io`/`index.docker.io`/`registry-1.docker.io` spellings. Setup and
+  verification are documented in `docs/docker.md`.
+- `DockerCliVerifier`: refuses to hand over credentials unless the caller:
+  - is the native `docker` executable at `/opt/methuselah/docker/docker`,
+    `/usr/local/bin/docker`, or `/usr/bin/docker`, matched by the inode of
+    `/proc/<pid>/exe`, so a copied, renamed, swapped, or deleted binary
+    fails. Every path component and the executable are owned by root or the
+    `methuselah` service account, never the calling user, and are not
+    writable by group or others. The caller must also share the helper's root
+    and mount namespace;
+  - matches a SHA-256 digest when the root-owned
+    `/etc/methuselah/docker-cli.sha256` pin file exists. The file is a
+    `sha256sum`-style list with `#` comments and blank lines; a file that is
+    present but not root-owned, unreadable, malformed, empty, or larger than
+    64 KiB fails closed;
+  - reports no attached tracer (a snapshot) and runs under a Yama
+    `ptrace_scope` of at least 2; the root-owned
+    `/etc/methuselah/allow-weak-ptrace` waives this;
+  - was not started with a global option before the subcommand that redirects
+    the daemon, swaps the config, or weakens TLS: `--config`, `--context`,
+    `--host`, `-c`, `-H`, `--tls*`, `--debug`, or `-D`. Options after the
+    subcommand are not global and are not checked;
+  - was not started with loader, interpreter, resolver, or trust-store
+    overrides: `LD_*`, `MALLOC_*`, `GCONV_PATH`, `LOCPATH`, `NLSPATH`,
+    `HOSTALIASES`, `GODEBUG`, `SSL_CERT_FILE`, `SSL_CERT_DIR`,
+    `REQUESTS_CA_BUNDLE`, `CURL_CA_BUNDLE`, `OPENSSL_*`, or
+    `SSLKEYLOGFILE`. `DOCKER_*` is deny-by-default: only `DOCKER_API_VERSION`,
+    `DOCKER_BUILDKIT`, `DOCKER_CLI_EXPERIMENTAL`, `DOCKER_CLI_HINTS`,
+    `DOCKER_CONTENT_TRUST`, `DOCKER_DEFAULT_PLATFORM`,
+    `DOCKER_HIDE_LEGACY_COMMANDS`, `DOCKER_SCAN_SUGGEST`, and
+    `DOCKER_STACK_ORCHESTRATOR` pass. `DOCKER_CONFIG`, `DOCKER_HOST`,
+    `DOCKER_CONTEXT`, `DOCKER_TLS`, `DOCKER_TLS_VERIFY`, `DOCKER_CERT_PATH`,
+    `DOCKER_AUTH_CONFIG`, `DOCKER_CUSTOM_HEADERS`, and
+    `DOCKER_CLI_PLUGIN_ORIGINAL_CLI_COMMAND` are refused;
+  - has a root-controlled, non-empty `HOME` set once; `.docker` and
+    `.docker/config.json` under it are root-controlled too;
+  - maps only executable files owned by root or the `methuselah` account
+    through trusted paths, apart from libffi's `/memfd:libffi` trampoline.
+    Deleted mappings other than that trampoline are refused. No mapping may
+    be a writable and executable file mapping or anonymous and executable
+    (the latter can be accepted with a root-owned
+    `/etc/methuselah/allow-anonymous-exec`);
+  - writes only to a pipe whose read end the verified caller holds.
+- `DockerCredentials`: parses `username`/`password` lines (with `user`,
+  `login`, `email`, `secret`, `token`, `identitytoken`, and `identity`
+  aliases, an optional `docker` prefix, and case-insensitive names), rejects
+  unknown and duplicate keys, validates lengths and control characters, keeps
+  the values in guarded `SecureString`s, and escapes them into the helper's
+  JSON. Errors never include the values.
+- `DockerSigners` and the optional root-owned
+  `/etc/methuselah/docker-signers`: when a server is listed, its credential
+  file must carry a good signature from that OpenPGP key and every signature
+  on the file must verify. Servers use the same aliases as the configuration
+  sections; an absent file or an unlisted server enforces nothing. A policy
+  file that is not root-owned, malformed, too large, or lists overlapping
+  spellings fails closed.
+- Unit tests (`meson test -C .build`) for Docker credential parsing, JSON
+  escaping, server aliases, signer policy, argument and environment checks,
+  pin and hash handling, memory maps, ptrace parsing, output-channel checks,
+  `SecurityVerdict`, and `verify_docker()` against real `/proc` state.
+- `Security::verify_docker()` exposes the Docker caller check and returns a
+  `SecurityVerdict`, mirroring `verify_aws()`.
+- `docs/docker.md` with install, encryption, registry mapping, root-controlled
+  Docker home, pinning, ptrace, signing, and verification guidance; the README
+  lists Docker support and links to it.
+
+### Changed
+- `InstanceLock::Mode::wait` is used for the Docker macro, so concurrent
+  helper requests wait for the passphrase prompt instead of returning an
+  empty success.
+- The Docker macro selects its action from the first argument that is not
+  `--macro=docker` or `--`, so both `methuselah --macro=docker get` and
+  `docker-credential-methuselah get` work.
+- `CliVerifier` (`cli_verifier.{hpp,cpp}`) is the shared base of
+  `AwsCliVerifier` and `DockerCliVerifier`. It runs the one verification
+  sequence (ptrace policy, tracer, caller executable, installation match, pin,
+  arguments, launch context, memory maps, same-process re-check) in the order
+  it always had. Each CLI supplies a `CliProfile` of `constexpr`
+  `SecurityVerdict` tables, so every message is unchanged and
+  `SecurityVerdict` still only accepts string literals, plus small hooks for
+  its forbidden arguments and environment and its home or config check.
+  Public statics such as `parse_pin_file` and `unsafe_mapping` keep their
+  names on both classes.
+- `CliSigner` (`cli_signer.{hpp,cpp}`) is the shared base of `AwsSigners` and
+  `DockerSigners`: policy-file loading, line parsing and fingerprint
+  validation. The AWS profile-name rules and the Docker server aliases stay in
+  the derived classes.
+- `TrustedFileVerdicts` replaces the repeated `TrustedFileContent::Status`
+  switches with one helper.
+- `release_credentials(...)` is the one flow behind `--macro=aws` and
+  `--macro=docker`; each macro supplies a parser and a renderer. Each macro
+  still runs its own pre-steps in the same order, so which error is reported
+  first is unchanged.
+- `application.cpp` is split into one file per macro, and `parse_macro` is
+  table-driven.
+- The core is a `methuselah-core` static library, so the source list is no
+  longer repeated for the executable and each unit test.
+- Boost.Scope: `UniqueFd` is `boost::scope::unique_fd`, the gpgme wrappers are
+  `boost::scope::unique_resource`, and secrets are wiped by `scope_exit`, so
+  a wipe now also runs on early returns and exceptions, not only on the path
+  that reached the trailing `secure_clear`.
+- Boost.System: `AwsCredentials::parse` and `DockerCredentials::parse` return
+  `Result<Credentials>`, the file readers return `result<std::string,
+  ReadError>`, and a signer `Lookup` is `Result<std::string>`. A failed parse
+  no longer carries an empty credentials object.
+- Boost.Container: `flat_set` and `small_vector` replace a `std::set` and a
+  short `std::vector`.
+- `config.cpp` keeps Boost.PropertyTree, and a repeated section or key still
+  throws. Section names now match with `strutil::ascii_iequals`.
+
+### Security
+- Output is bound to the verified caller: stdout must be a pipe whose read
+  end the Docker CLI holds, checked before the prompt and again before
+  writing. Sockets and pipes read by anyone else are refused.
+- The Docker macro re-verifies the caller after the passphrase prompt, right
+  before writing credentials. It checks that the parent is still the verified
+  caller, aborts if a signal arrived, and refuses a stdout that is not a pipe
+  the caller reads.
+- The encrypted credentials file must be a regular file owned by the user and
+  not writable by group or others; a symlink in its final path component is
+  refused.
+- The root-controlled `HOME`, `.docker`, and `.docker/config.json` requirement
+  prevents a user-writable Docker config from changing `credHelpers`,
+  `currentContext`, or CLI plugins behind the helper's back.
+- Credentials are parsed into guarded `SecureString`s, and the JSON document
+  is assembled and written with the secure memory helpers rather than
+  `std::cout`.
+- A failed, cancelled, or contended Docker request exits non-zero with no
+  output; it never reports an empty success.
+- `trusted_path` keeps the components still to resolve in a deque instead of
+  rebuilding the remaining path for every component. What it accepts and
+  returns is unchanged (checked against the previous implementation over about
+  556k generated paths, with a fixture of relative, absolute, chained and
+  looping symlinks). Each component is still checked with an `lstat` of the
+  full path, so this removes the user-space cost, not the kernel's re-walk of
+  the path; at the deepest path `PATH_MAX` allows, a call went from about
+  181 ms to about 105 ms.
+- The unit tests and the decrypt integration test pass under
+  AddressSanitizer, UndefinedBehaviorSanitizer and LeakSanitizer. See
+  `BUILD.md`.
+
+### Fixed
+- `resolve_path` expanded `$HOME` as a bare substring, so `$HOMEDIR` and
+  `$HOME_X` were mangled. It now expands it only at a variable-name boundary.
+- `ProcessInfo::argv()` read at most 1 MiB, while `cmdline()` allows 4 MiB and
+  the comment said they were the same read. A caller with legitimately large
+  arguments (up to `ARG_MAX`, typically 2 MiB) failed verification. Both now
+  use 4 MiB.
+- The AWS verifier skipped a `/proc/<pid>/maps` line that ends right after the
+  inode, hiding an anonymous executable mapping; the Docker verifier already
+  accepted it. Both now do. Kernels pad these lines, so real maps are
+  unaffected.
+- A gpgme constructor that reports success but returns no object is now an
+  error instead of a null handle.
+
+### Build
+- Boost 1.92.0 is required
+- `-std=c++23` is still only the `std::format` probe; the language baseline is
+  C++20.
+
 ## [0.8.0] - 2026-11-24
 
 ### Added

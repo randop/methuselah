@@ -17,7 +17,10 @@ namespace methuselah {
 
 namespace {
 
-// A process can have up to ARG_MAX (typically 2 MiB) of arguments.
+// A process can have up to ARG_MAX (typically 2 MiB) of arguments. argv() and
+// cmdline() are the same bounded read of /proc/<pid>/cmdline, so they share
+// this limit: a smaller one in argv() would fail verification of a caller
+// whose arguments are legitimately large.
 constexpr std::size_t kMaxCmdlineBytes = 4U << 20;
 
 std::filesystem::path procPath(pid_t pid, const char *leaf) {
@@ -97,20 +100,20 @@ std::optional<std::string> ProcessInfo::readProc(pid_t pid, const char *leaf,
                                                  std::size_t maxBytes) {
   const std::string path = procPath(pid, leaf).string();
   const UniqueFd fd(::open(path.c_str(), O_RDONLY | O_CLOEXEC));
-  if (!fd.valid()) {
+  if (!fd.allocated()) {
     return std::nullopt;
   }
 
   // procfs files report a size of zero, so read until EOF.
   ReadResult read = read_all(fd.get(), maxBytes);
-  if (read.status != ReadStatus::ok) {
+  if (!read) {
     return std::nullopt;
   }
-  return std::move(read.data);
+  return std::move(*read);
 }
 
 std::optional<std::vector<std::string>> ProcessInfo::argv(pid_t pid) {
-  const auto raw = readProc(pid, "cmdline");
+  const auto raw = readProc(pid, "cmdline", kMaxCmdlineBytes);
   if (!raw) {
     return std::nullopt;
   }

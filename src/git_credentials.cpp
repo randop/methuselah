@@ -75,8 +75,10 @@ GitPredicate GitPredicate::parse(std::string_view input) {
 
 GitPredicate GitPredicate::read_from_stdin() {
   SecureString inputs;
+  const auto wipe_inputs = wipe_on_exit(inputs);
   secure_reserve(inputs, 4096);
   std::string line;
+  const auto wipe_line = wipe_on_exit(line);
 
   while (std::getline(std::cin, line)) {
     if (line.empty()) {
@@ -90,15 +92,14 @@ GitPredicate GitPredicate::read_from_stdin() {
     secure_clear(line);
   }
 
-  GitPredicate predicate = parse(inputs);
-  secure_clear(inputs);
-  return predicate;
+  return parse(inputs);
 }
 
 void GitPredicate::write_credentials(std::string_view password) const {
   // Build in guarded memory and write via fd 1 directly: std::cout would keep
   // an unzeroed copy of the password in its internal buffer.
   SecureString out;
+  const auto wipe = wipe_on_exit(out);
   secure_reserve(out, 512 + password.size());
   out.append("protocol=").append(protocol_);
   out.append("\nhost=").append(host_);
@@ -107,7 +108,6 @@ void GitPredicate::write_credentials(std::string_view password) const {
   out.push_back('\n');
   std::cout.flush();
   (void)secure_write(STDOUT_FILENO, out);
-  secure_clear(out);
 }
 
 bool GitPredicate::has_capability(const std::string &cap) const {

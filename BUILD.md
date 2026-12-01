@@ -10,7 +10,6 @@ apt install \
   meson \
   ninja-build \
   cmake \
-  libboost-filesystem-dev \
   libgpgme-dev \
   libgpg-error-dev \
   libassuan-dev \
@@ -53,7 +52,7 @@ dependency setup from the repository root:
 ./scripts/compile.sh
 ```
 
-The setup script also builds Boost and the GPG dependencies. It installs
+The setup script also installs the Boost and builds the GPG dependencies. It installs
 libsodium 1.0.22 under `$HOME/opt/libsodium/current` with
 `--enable-static --disable-shared` and links its `libsodium.pc` into
 `$HOME/.local/lib/pkgconfig`. The compile script adds that directory to
@@ -61,22 +60,46 @@ libsodium 1.0.22 under `$HOME/opt/libsodium/current` with
 If `.build` was already configured with a different installation, recreate
 it so Meson detects the new dependency.
 
-Boost 1.90.0 or newer (including the Filesystem library) is required. If your
-distribution provides an older version, install it from the
-[official Boost release](https://www.boost.org/releases/1.90.0/)
-(`curl` and `bzip2` are needed for these commands):
+Methuselah requires Boost 1.92.0 or newer, with static libraries.
+If your distribution ships an older version, run `./scripts/deps.sh` or
+build the required libraries from the [official Boost release](https://github.com/boostorg/boost/releases/tag/boost-1.92.0):
 
 ```bash
-curl -fLO https://archives.boost.io/release/1.90.0/source/boost_1_90_0.tar.bz2
-tar -xjf boost_1_90_0.tar.bz2
-cd boost_1_90_0
-./bootstrap.sh --prefix="$HOME/opt/boost/current" --with-libraries=filesystem
-./b2 install
+curl -fLO https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz
+tar -xzf boost-1.92.0-b2-nodocs.tar.gz
+cd boost-1.92.0
+./bootstrap.sh --prefix="$HOME/opt/boost/current"
+./b2 threading=multi variant=release link=static install
 cd ..
 export BOOST_ROOT="$HOME/opt/boost/current"
-export CMAKE_PREFIX_PATH="$BOOST_ROOT${CMAKE_PREFIX_PATH:+:$CMAKE_PREFIX_PATH}"
-export LD_LIBRARY_PATH="$BOOST_ROOT/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
 ```
 
-Keep these environment variables set when configuring, building, and running
-Methuselah with the locally installed Boost.
+Keep `BOOST_ROOT` set when configuring and building with a local installation
+so Meson can find the headers and static libraries. No Boost installation is
+needed at run time.
+
+### Tests
+
+The unit tests need neither raylib nor GPG, except the decrypt test, which
+needs `gpg` and `gpgconf`. They are not built by default:
+
+```bash
+meson compile -C .build methuselah-unit-tests methuselah-docker-unit-tests methuselah-decrypt-fd-test
+meson test -C .build
+```
+
+Run them as a normal user, from a build directory whose ancestors are owned by
+you or root and are not writable by others. Otherwise the trust-policy checks
+print `SKIP` (as root, or in a directory under `/tmp`) and do not run.
+
+### Sanitizers
+
+Build the tests with AddressSanitizer, UndefinedBehaviorSanitizer and
+LeakSanitizer in a separate build directory:
+
+```bash
+meson setup .build-san -Dbuildtype=debugoptimized -Db_lto=false \
+  -Db_sanitize=address,undefined
+meson compile -C .build-san methuselah-unit-tests methuselah-docker-unit-tests methuselah-decrypt-fd-test
+meson test -C .build-san
+```

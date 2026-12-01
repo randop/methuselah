@@ -27,32 +27,53 @@ else
   export PKG_CONFIG_PATH=$LOCAL_PKGCONFIG
 fi
 
-BOOST_VERSION=v1.91.0
-BOOST_STRING=boost-1.91.0-1
-mkdir -p ${OPT_PREFIX}/boost/current
-cd ${OPT_PREFIX}/boost
-if [ ! -f "${OPT_PREFIX}/boost/current/lib/libboost_atomic.so" ]; then
-  echo "Downloading boost $BOOST_VERSION ..."
-  wget -c "https://github.com/boostorg/boost/releases/download/boost-1.91.0-1/boost-1.91.0-1-b2-nodocs.tar.gz"
-  mkdir -p ${OPT_PREFIX}/boost/current
-  mkdir -vp ${OPT_PREFIX}/boost/${BOOST_VERSION}
-  tar xzf ${OPT_PREFIX}/boost/boost-1.91.0-1-b2-nodocs.tar.gz -C ${OPT_PREFIX}/boost/${BOOST_VERSION}
-  cd ${OPT_PREFIX}/boost/${BOOST_VERSION}/${BOOST_STRING}/
+# ---------------------------------------------------------------------------
+# Boost
+# ---------------------------------------------------------------------------
+BOOST_VERSION=1.92.0
+BOOST_STRING=boost-${BOOST_VERSION}
+BOOST_ARCHIVE=${BOOST_STRING}-b2-nodocs.tar.gz
+BOOST_ROOT=${OPT_PREFIX}/boost/current
 
-  if [ ! -f "${OPT_PREFIX}/boost/$BOOST_VERSION/$BOOST_STRING/project-config.jam" ]; then
-    echo "Processing boost $BOOST_VERSION bootstrap..."
-    ./bootstrap.sh --prefix=${OPT_PREFIX}/boost/current
+boost_is_compatible() {
+  for module in atomic filesystem container context; do
+    [ -f "${BOOST_ROOT}/lib/libboost_${module}.a" ] || return 1
+  done
+  [ -f "${BOOST_ROOT}/include/boost/version.hpp" ] || return 1
+  awk -v version="${BOOST_VERSION}" '
+    BEGIN {
+      split(version, parts, ".")
+      minimum = parts[1] * 100000 + parts[2] * 100 + parts[3]
+    }
+    $1 == "#define" && $2 == "BOOST_VERSION" && $3 ~ /^[0-9]+$/ {
+      compatible = ($3 + 0 >= minimum)
+    }
+    END { exit !compatible }
+  ' "${BOOST_ROOT}/include/boost/version.hpp"
+}
+
+if boost_is_compatible; then
+  echo "boost: OK"
+else
+  mkdir -p "${BOOST_ROOT}"
+  cd "${OPT_PREFIX}/boost"
+  echo "Downloading boost $BOOST_VERSION ..."
+  wget -c "https://github.com/boostorg/boost/releases/download/${BOOST_STRING}/${BOOST_ARCHIVE}"
+  tar xzf "${BOOST_ARCHIVE}"
+  cd "${BOOST_STRING}"
+  echo "Processing boost $BOOST_VERSION bootstrap..."
+  ./bootstrap.sh --prefix="${BOOST_ROOT}"
+
+  echo "Compiling boost..."
+  ./b2 \
+    -j"$(nproc)" threading=multi variant=release link=static install
+  if ! boost_is_compatible; then
+    echo "Boost installation is incomplete: ${BOOST_ROOT}" >&2
+    exit 1
   fi
 fi
 
-if [ ! -f "${OPT_PREFIX}/boost/current/lib/libboost_atomic.so" ]; then
-  echo "Compiling boost..."
-  ${OPT_PREFIX}/boost/${BOOST_VERSION}/${BOOST_STRING}/b2 -j$(nproc) threading=multi variant=release install
-else
-  echo "boost: OK"
-fi
-
-export BOOST_ROOT=${OPT_PREFIX}/boost/current
+export BOOST_ROOT
 
 if [ -n "${CMAKE_PREFIX_PATH+set}" ]; then
   CMAKE_PREFIX_PATH="${OPT_PREFIX}/boost/current:${CMAKE_PREFIX_PATH}"
@@ -148,8 +169,8 @@ GPGME_VERSION=2.3.1
 GPGME_TAG=gpgme-2.3.1
 GPGME_PC=${OPT_PREFIX}/gpgme/current/lib/pkgconfig/gpgme.pc
 if [ ! -f "${OPT_PREFIX}/gpgme/current/lib/libgpgme.a" ] ||
-   [ ! -f "${GPGME_PC}" ] ||
-   ! pkg-config --atleast-version="${GPGME_VERSION}" "${GPGME_PC}"; then
+  [ ! -f "${GPGME_PC}" ] ||
+  ! pkg-config --atleast-version="${GPGME_VERSION}" "${GPGME_PC}"; then
   echo "Compiling gpgme ${GPGME_VERSION} ..."
   mkdir -p ${OPT_PREFIX}/gpgme/current
   rm -rf ${OPT_PREFIX}/gpgme/current/*
