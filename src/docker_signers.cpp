@@ -40,7 +40,8 @@ DockerSigners::Lookup DockerSigners::find(const Entries &entries,
                                           std::string_view server) {
   const auto aliases = docker_server_aliases(strutil::ascii_lower(server));
   for (const auto &[name, fingerprint] : entries) {
-    const auto policy_aliases = docker_server_aliases(strutil::ascii_lower(name));
+    const auto policy_aliases =
+        docker_server_aliases(strutil::ascii_lower(name));
     if (std::any_of(policy_aliases.begin(), policy_aliases.end(),
                     [&](const auto &alias) {
                       return std::find(aliases.begin(), aliases.end(), alias) !=

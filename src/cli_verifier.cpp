@@ -622,8 +622,8 @@ SecurityVerdict CliVerifier::verify(pid_t pid) const {
   // A pidfd becomes readable on exit even if the PID has since been reused.
   // Check it after the last numeric PID lookup, and still check for exec.
   struct stat after{};
-  struct pollfd caller_event{.fd = caller_pidfd.get(), .events = POLLIN,
-                             .revents = 0};
+  struct pollfd caller_event{
+      .fd = caller_pidfd.get(), .events = POLLIN, .revents = 0};
   if (::stat(caller.exe_link.c_str(), &after) != 0 ||
       !same_file(caller.running, after) || ::poll(&caller_event, 1, 0) != 0) {
     return SecurityVerdict(std::errc::io_error,

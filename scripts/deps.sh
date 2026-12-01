@@ -65,7 +65,7 @@ else
   ./bootstrap.sh --prefix="${BOOST_ROOT}"
 
   echo "Compiling boost..."
-  ./b2 --with-atomic --with-filesystem --with-container --with-context \
+  ./b2 \
     -j"$(nproc)" threading=multi variant=release link=static install
   if ! boost_is_compatible; then
     echo "Boost installation is incomplete: ${BOOST_ROOT}" >&2

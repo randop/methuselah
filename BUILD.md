@@ -69,8 +69,7 @@ curl -fLO https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost
 tar -xzf boost-1.92.0-b2-nodocs.tar.gz
 cd boost-1.92.0
 ./bootstrap.sh --prefix="$HOME/opt/boost/current"
-./b2 --with-atomic --with-filesystem --with-container --with-context \
-  threading=multi variant=release link=static install
+./b2 threading=multi variant=release link=static install
 cd ..
 export BOOST_ROOT="$HOME/opt/boost/current"
 ```
