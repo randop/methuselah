@@ -32,11 +32,9 @@ if [ -n "${PKG_CONFIG_PATH+set}" ]; then
 else
   export PKG_CONFIG_PATH="${X11_PKGCONFIG}:${LOCAL_PKGCONFIG}"
 fi
-if [ ! -f "${OPT_PREFIX}/boost/current/lib/libboost_atomic.so" ]; then
-  echo "boost: missing!!!"
+if [ ! -f "${OPT_PREFIX}/boost/current/include/boost/version.hpp" ]; then
+  echo "boost: missing!!! run scripts/deps.sh"
 fi
-BOOST_VERSION=v1.91.0
-BOOST_STRING=boost-1.91.0-1
 export BOOST_ROOT=${OPT_PREFIX}/boost/current
 
 if [ -n "${CMAKE_PREFIX_PATH+set}" ]; then

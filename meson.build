@@ -55,8 +55,9 @@ gpgerror_dep = dependency(
 boost_dep = dependency(
     'boost',
     required: true,
-    version: '>=1.90.0',
-    modules: ['filesystem'],
+    version: '>=1.92.0',
+    static: true,
+    modules: ['filesystem', 'container', 'context'],
 )
 
 # Detect whether the compiler supports C++23 std::format
@@ -124,28 +125,57 @@ config_h = configure_file(
     configuration: conf,
 )
 
-# Source files
-sources = files(
-    'src/application.cpp',
-    'src/aws_credentials.cpp',
+# Core: the credential-helper logic that needs neither raylib nor GPG. It is
+# one static library so the executable and every unit test share a single
+# source list instead of repeating it.
+core_sources = files(
     'src/aws_cli_verifier.cpp',
+    'src/aws_credentials.cpp',
     'src/aws_signers.cpp',
+    'src/cli_signer.cpp',
+    'src/cli_verifier.cpp',
     'src/config.cpp',
     'src/docker_cli_verifier.cpp',
     'src/docker_credentials.cpp',
     'src/docker_signers.cpp',
-    'src/git_credentials.cpp',
     'src/git_helper.cpp',
-    'src/gpg_decrypt.cpp',
-    'src/instance_lock.cpp',
-    'src/logging.cpp',
-    'src/main.cpp',
-    'src/memory_guard.cpp',
     'src/path.cpp',
-    'src/pinentry_server.cpp',
     'src/process_info.cpp',
     'src/security.cpp',
     'src/ssh_helper.cpp',
+)
+
+core_lib = static_library(
+    'methuselah-core',
+    core_sources,
+    dependencies: [boost_dep, spdlog_dep, sodium_dep],
+    include_directories: include_directories('include'),
+    cpp_args: ['-Wall', '-Wextra'],
+)
+
+core_dep = declare_dependency(
+    link_with: core_lib,
+    include_directories: include_directories('include'),
+    dependencies: [boost_dep, spdlog_dep, sodium_dep],
+)
+
+sources = files(
+    'src/application.cpp',
+    'src/credential_flow.cpp',
+    'src/git_credentials.cpp',
+    'src/gpg_decrypt.cpp',
+    'src/instance_lock.cpp',
+    'src/logging.cpp',
+    'src/macro_aws.cpp',
+    'src/macro_common.cpp',
+    'src/macro_docker.cpp',
+    'src/macro_dummy.cpp',
+    'src/macro_git.cpp',
+    'src/macro_gpg.cpp',
+    'src/macro_ssh.cpp',
+    'src/main.cpp',
+    'src/memory_guard.cpp',
+    'src/pinentry_server.cpp',
     'src/signal_guard.cpp',
     'src/ui_session.cpp',
 )
@@ -155,6 +185,7 @@ executable(
     'methuselah',
     sources,
     dependencies: [
+        core_dep,
         raylib_dep,
         x11_dep,
         gl_dep,
@@ -179,46 +210,20 @@ executable(
     ],
 )
 
-# Unit tests (meson test -C .build). Built on demand so the default build
-# stays unchanged; they need neither raylib nor GPG.
 unit_tests = executable(
     'methuselah-unit-tests',
-    files(
-        'tests/unit/aws_test.cpp',
-        'src/aws_credentials.cpp',
-        'src/aws_cli_verifier.cpp',
-        'src/aws_signers.cpp',
-        'src/docker_cli_verifier.cpp',
-        'src/git_helper.cpp',
-        'src/process_info.cpp',
-        'src/security.cpp',
-        'src/ssh_helper.cpp',
-    ),
-    dependencies: [spdlog_dep, sodium_dep],
-    include_directories: include_directories('include'),
+    files('tests/unit/aws_test.cpp'),
+    dependencies: [core_dep],
     cpp_args: ['-Wall', '-Wextra'],
     build_by_default: false,
     install: false,
 )
 test('aws credential helper', unit_tests)
 
-# Docker credential helper tests. The verifier shares Security and /proc
-# helpers with the AWS target, so the same supporting sources are linked.
 docker_unit_tests = executable(
     'methuselah-docker-unit-tests',
-    files(
-        'tests/unit/docker_test.cpp',
-        'src/aws_cli_verifier.cpp',
-        'src/docker_cli_verifier.cpp',
-        'src/docker_credentials.cpp',
-        'src/docker_signers.cpp',
-        'src/git_helper.cpp',
-        'src/process_info.cpp',
-        'src/security.cpp',
-        'src/ssh_helper.cpp',
-    ),
-    dependencies: [spdlog_dep, sodium_dep],
-    include_directories: include_directories('include'),
+    files('tests/unit/docker_test.cpp'),
+    dependencies: [core_dep],
     cpp_args: ['-Wall', '-Wextra'],
     build_by_default: false,
     install: false,
@@ -229,7 +234,7 @@ test('docker credential helper', docker_unit_tests)
 decrypt_fd_test = executable(
     'methuselah-decrypt-fd-test',
     files('src/gpg_decrypt.cpp', 'tests/unit/decrypt_fd_test.cpp'),
-    dependencies: [gpgme_dep, sodium_dep],
+    dependencies: [boost_dep, gpgme_dep, sodium_dep],
     include_directories: include_directories('include'),
     cpp_args: ['-Wall', '-Wextra'],
     build_by_default: false,

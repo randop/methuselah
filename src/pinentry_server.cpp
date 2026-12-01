@@ -110,11 +110,11 @@ gpg_error_t PinentryServer::Impl::on_getpin(assuan_context_t ctx) {
     return gpg_error(GPG_ERR_CANCELED);
   }
 
+  const auto wipe = wipe_on_exit(*pass);
   assuan_begin_confidential(ctx);
   const gpg_error_t err = assuan_send_data(ctx, pass->data(), pass->size());
   assuan_end_confidential(ctx);
 
-  secure_clear(*pass);
   return err;
 }
 

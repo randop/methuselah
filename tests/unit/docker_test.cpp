@@ -50,8 +50,9 @@ int g_checks = 0;
 void test_credentials() {
   {
     const std::string text = "username=alice\npassword=s3cr3t\n";
-    const auto [ec, reason, credentials] = DockerCredentials::parse(text);
-    CHECK(ec == std::errc{});
+    const auto parsed = DockerCredentials::parse(text);
+    CHECK(parsed.has_value());
+    const auto &credentials = *parsed;
     CHECK(credentials.username() == "alice");
     CHECK(credentials.secret() == "s3cr3t");
     const std::string json(
@@ -63,16 +64,18 @@ void test_credentials() {
     // Comments, CRLF, aliases, case, and separators in the key.
     const std::string text = "# registry token\r\nDOCKER_USER = alice\r\n"
                              "docker-password=s3cr3t\r\n";
-    const auto [ec, reason, credentials] = DockerCredentials::parse(text);
-    CHECK(ec == std::errc{});
+    const auto parsed = DockerCredentials::parse(text);
+    CHECK(parsed.has_value());
+    const auto &credentials = *parsed;
     CHECK(credentials.username() == "alice");
     CHECK(credentials.secret() == "s3cr3t");
   }
   {
     // Quotes and backslashes must not break out of the JSON document.
     const std::string text = "username=ali\"ce\npassword=pa\\ss\"word\n";
-    const auto [ec, reason, credentials] = DockerCredentials::parse(text);
-    CHECK(ec == std::errc{});
+    const auto parsed = DockerCredentials::parse(text);
+    CHECK(parsed.has_value());
+    const auto &credentials = *parsed;
     const std::string json(credentials.to_credential_helper_json("ghcr.io"));
     CHECK(
         json ==
@@ -80,51 +83,56 @@ void test_credentials() {
         "\n");
   }
 
-  CHECK(DockerCredentials::parse("").result == std::errc::invalid_argument);
-  CHECK(DockerCredentials::parse("username=alice\n").result ==
+  CHECK(DockerCredentials::parse("").error().code ==
         std::errc::invalid_argument);
-  CHECK(DockerCredentials::parse("password=s3cr3t\n").result ==
+  CHECK(DockerCredentials::parse("username=alice\n").error().code ==
         std::errc::invalid_argument);
-  CHECK(DockerCredentials::parse("username=\npassword=s3cr3t\n").result ==
+  CHECK(DockerCredentials::parse("password=s3cr3t\n").error().code ==
         std::errc::invalid_argument);
-  CHECK(DockerCredentials::parse("username=alice\npassword=\n").result ==
+  CHECK(DockerCredentials::parse("username=\npassword=s3cr3t\n").error().code ==
+        std::errc::invalid_argument);
+  CHECK(DockerCredentials::parse("username=alice\npassword=\n").error().code ==
         std::errc::invalid_argument);
   CHECK(DockerCredentials::parse("username=alice\npassword=s3cr3t\nextra=1\n")
-            .result == std::errc::invalid_argument);
+            .error()
+            .code == std::errc::invalid_argument);
   CHECK(DockerCredentials::parse("username=alice\npassword=s3cr3t\n"
                                  "user=bob\n")
-            .result == std::errc::invalid_argument);
-  CHECK(DockerCredentials::parse("not a pair\n").result ==
+            .error()
+            .code == std::errc::invalid_argument);
+  CHECK(DockerCredentials::parse("not a pair\n").error().code ==
         std::errc::invalid_argument);
 
   std::string control = "username=ali";
   control.push_back('\x01');
   control += "ce\npassword=s3cr3t\n";
-  CHECK(DockerCredentials::parse(control).result ==
+  CHECK(DockerCredentials::parse(control).error().code ==
         std::errc::invalid_argument);
 
   std::string long_secret = "username=alice\npassword=";
   long_secret.append(4097, 'a');
   long_secret.push_back('\n');
-  CHECK(DockerCredentials::parse(long_secret).result ==
+  CHECK(DockerCredentials::parse(long_secret).error().code ==
         std::errc::invalid_argument);
 
   const auto utf8 = DockerCredentials::parse(
       "username=caf\xc3\xa9\npassword=tab\t\xe2\x82\xac\xf0\x9f\x94\x91\n");
-  CHECK(utf8.result == std::errc{});
-  CHECK(utf8.credentials.to_credential_helper_json("ghcr.io").find(
+  CHECK(utf8.has_value());
+  CHECK(utf8->to_credential_helper_json("ghcr.io").find(
             R"(tab\t)"
             "\xe2\x82\xac\xf0\x9f\x94\x91") != std::string::npos);
   for (const char *bad : {"\x80", "\xc0\xaf", "\xe2\x82", "\xe2\x28\xa1",
                           "\xed\xa0\x80", "\xf4\x90\x80\x80"}) {
     CHECK(DockerCredentials::parse(std::string("username=alice\npassword=") +
                                    bad + "\n")
-              .result == std::errc::invalid_argument);
+              .error()
+              .code == std::errc::invalid_argument);
   }
 
   // Errors must never echo secret values.
   const std::string error = std::string(
       DockerCredentials::parse("username=alice\npassword=bad\x01value\n")
+          .error()
           .reason);
   CHECK(error.find("bad") == std::string::npos);
 }
@@ -188,15 +196,15 @@ void test_signers() {
   if (entries) {
     CHECK(entries->size() == 2);
     const auto ghcr = S::find(*entries, "ghcr.io");
-    CHECK(ghcr.passed() && ghcr.required());
-    CHECK(ghcr.fingerprint == std::string(40, 'A')); // normalised
+    CHECK(ghcr.has_value() && S::required(ghcr));
+    CHECK(S::fingerprint(ghcr) == std::string(40, 'A')); // normalised
     // The Docker Hub aliases are shared with the configuration lookup.
     const auto hub = S::find(*entries, "https://index.docker.io/v1/");
-    CHECK(hub.passed() && hub.required());
-    CHECK(hub.fingerprint == fpr64);
+    CHECK(hub.has_value() && S::required(hub));
+    CHECK(S::fingerprint(hub) == fpr64);
     // A server without an entry is simply not enforced.
     const auto other = S::find(*entries, "registry.example.com");
-    CHECK(other.passed() && !other.required());
+    CHECK(other.has_value() && !S::required(other));
   }
   CHECK(S::parse("").has_value() && S::parse("")->empty());
   CHECK(!S::parse("ghcr.io\n"));                               // no fingerprint
@@ -214,16 +222,16 @@ void test_signers() {
   const auto url_entry = S::parse("https://registry.example.com/v2/ " + fpr64);
   CHECK(url_entry.has_value());
   if (url_entry) {
-    CHECK(S::find(*url_entry, "registry.example.com").fingerprint == fpr64);
+    CHECK(S::fingerprint(S::find(*url_entry, "registry.example.com")) == fpr64);
   }
   const S::Entries overlapping = {{"https://index.docker.io/v1/", fpr40},
                                   {"docker.io", fpr64}};
-  CHECK(S::find(overlapping, "docker.io").fingerprint == fpr40);
+  CHECK(S::fingerprint(S::find(overlapping, "docker.io")) == fpr40);
 
   // An absent policy file enforces nothing.
   const auto none =
       S::load("/nonexistent/methuselah/docker-signers", "ghcr.io");
-  CHECK(none.passed() && !none.required());
+  CHECK(none.has_value() && !S::required(none));
 
   // A policy file that cannot be trusted fails closed.
   char directory[] = "/tmp/methuselah-docker-policy-XXXXXX";
@@ -235,7 +243,8 @@ void test_signers() {
       out << "ghcr.io " << fpr40 << "\n";
     }
     const auto untrusted = S::load(file, "ghcr.io");
-    CHECK(untrusted.result == std::errc::io_error && !untrusted.required());
+    CHECK(!untrusted.has_value() &&
+          untrusted.error().code == std::errc::io_error);
     ::unlink(file.c_str());
     ::rmdir(dir);
   }

@@ -61,8 +61,9 @@ constexpr std::array<FieldSpec, 2> kFields = {{
 
 constexpr std::size_t kJsonOverhead = 512;
 
-DockerParseResult invalid(std::string_view reason) {
-  return {std::errc::invalid_argument, reason, {}};
+Result<DockerCredentials> invalid(std::string_view reason) {
+  return {boost::system::in_place_error,
+          Failure{std::errc::invalid_argument, reason}};
 }
 
 // Values stay on one line and may contain printable ASCII, tabs, and valid
@@ -164,7 +165,7 @@ std::string_view strip_trailing_slash(std::string_view server) {
 
 } // namespace
 
-DockerParseResult DockerCredentials::parse(std::string_view text) {
+Result<DockerCredentials> DockerCredentials::parse(std::string_view text) {
   DockerCredentials creds;
   // Parsed straight into the wiped-on-destruction members, so no secret is
   // ever copied into temporary storage that would outlive an error return.
@@ -211,7 +212,7 @@ DockerParseResult DockerCredentials::parse(std::string_view text) {
     }
   }
 
-  return {std::errc{}, "ok", std::move(creds)};
+  return Result<DockerCredentials>(std::move(creds));
 }
 
 SecureString DockerCredentials::to_credential_helper_json(
@@ -263,8 +264,8 @@ bool valid_docker_server(std::string_view server) {
                           }));
 }
 
-std::vector<std::string> docker_server_aliases(std::string_view server) {
-  std::vector<std::string> aliases;
+ServerAliases docker_server_aliases(std::string_view server) {
+  ServerAliases aliases;
   const auto add = [&aliases](std::string_view value) {
     if (value.empty()) {
       return;

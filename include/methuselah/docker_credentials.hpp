@@ -1,6 +1,9 @@
 #pragma once
 
+#include "methuselah/failure.hpp"
 #include "methuselah/secure_memory.hpp"
+
+#include <boost/container/small_vector.hpp>
 
 #include <string>
 #include <string_view>
@@ -9,8 +12,6 @@
 #include <vector>
 
 namespace methuselah {
-
-struct DockerParseResult;
 
 // Credentials in the format Docker's external credential helper protocol
 // expects.
@@ -50,7 +51,7 @@ public:
   // Parses credentials and returns a result with a standard error condition,
   // a short reason, and the parsed credentials. On failure `credentials` is
   // empty.
-  [[nodiscard]] static DockerParseResult parse(std::string_view text);
+  [[nodiscard]] static Result<DockerCredentials> parse(std::string_view text);
 
   // {"ServerURL":"...","Username":"...","Secret":"..."} followed by a newline,
   // in guarded memory.
@@ -72,16 +73,6 @@ private:
   SecureString secret_;
 };
 
-// Outcome of DockerCredentials::parse(): a standard error condition plus a
-// short reason, mirroring SecurityVerdict, together with the parsed
-// credentials. `reason` is a view and owns nothing, so it must outlive the
-// result.
-struct DockerParseResult {
-  std::errc result = std::errc::io_error;
-  std::string_view reason{};
-  DockerCredentials credentials;
-};
-
 // A Docker registry server address as the CLI passes it to a credential
 // helper. The address is kept in one line of printable ASCII. Brackets are
 // allowed only around an IPv6 host.
@@ -91,8 +82,9 @@ struct DockerParseResult {
 // spelling is tried verbatim, then without the scheme or a trailing slash,
 // then the host alone. Docker Hub's several spellings map to the same set.
 // Config::gpg_file_for() matches names case-insensitively.
-[[nodiscard]] std::vector<std::string>
-docker_server_aliases(std::string_view server);
+// There are at most eight, so they live in the object, not on the heap.
+using ServerAliases = boost::container::small_vector<std::string, 8>;
+[[nodiscard]] ServerAliases docker_server_aliases(std::string_view server);
 
 // Candidate `[docker:<...>]` and [docker-ipv6:...] section names, in the same
 // order as docker_server_aliases(). IPv6 aliases encode brackets and percent.

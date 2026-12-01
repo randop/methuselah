@@ -7,8 +7,10 @@
 #include "methuselah/aws_cli_verifier.hpp"
 #include "methuselah/aws_credentials.hpp"
 #include "methuselah/aws_signers.hpp"
+#include "methuselah/config.hpp"
 #include "methuselah/fd_io.hpp"
 #include "methuselah/gpg_decrypt.hpp"
+#include "methuselah/path.hpp"
 #include "methuselah/process_info.hpp"
 #include "methuselah/security.hpp"
 #include "methuselah/text_util.hpp"
@@ -64,22 +66,19 @@ std::string creds_text(const std::string &extra = "") {
 }
 
 bool parse_ok(const std::string &text) {
-  [[maybe_unused]] const auto [ec, reason, credentials] =
-      AwsCredentials::parse(text, kNow);
-  return ec == std::errc{};
+  return AwsCredentials::parse(text, kNow).has_value();
 }
 
 std::string parse_error(const std::string &text) {
-  [[maybe_unused]] const auto [ec, reason, credentials] =
-      AwsCredentials::parse(text, kNow);
-  return ec == std::errc{} ? std::string{} : std::string(reason);
+  const auto parsed = AwsCredentials::parse(text, kNow);
+  return parsed ? std::string{} : std::string(parsed.error().reason);
 }
 
 void test_credentials() {
   {
-    [[maybe_unused]] const auto [ec, reason, credentials] =
-        AwsCredentials::parse(creds_text(), kNow);
-    CHECK(ec == std::errc{});
+    const auto parsed = AwsCredentials::parse(creds_text(), kNow);
+    CHECK(parsed.has_value());
+    const auto &credentials = *parsed;
     CHECK(!credentials.has_session_token());
     const std::string json(credentials.to_credential_process_json());
     CHECK(json == std::string("{\"Version\":1,\"AccessKeyId\":\"") + kAccess +
@@ -92,9 +91,9 @@ void test_credentials() {
                              kAccess + "\r\naws_secret_access_key=" + kSecret +
                              "\r\nAWS_SESSION_TOKEN=" + kToken +
                              "\r\nExpiration=2030-01-01T00:00:00Z\r\n";
-    [[maybe_unused]] const auto [ec, reason, credentials] =
-        AwsCredentials::parse(text, kNow);
-    CHECK(ec == std::errc{});
+    const auto parsed = AwsCredentials::parse(text, kNow);
+    CHECK(parsed.has_value());
+    const auto &credentials = *parsed;
     CHECK(credentials.has_session_token());
     const std::string json(credentials.to_credential_process_json());
     CHECK(json == std::string("{\"Version\":1,\"AccessKeyId\":\"") + kAccess +
@@ -104,13 +103,12 @@ void test_credentials() {
   }
 
   {
-    [[maybe_unused]] const auto [ec, reason, credentials] =
-        AwsCredentials::parse("", kNow);
-    CHECK(ec == std::errc::invalid_argument);
-    CHECK(ec != std::errc{});
-    const SecureString json = credentials.to_credential_process_json();
-    CHECK(json == "{\"Version\":1,\"AccessKeyId\":\"\","
-                  "\"SecretAccessKey\":\"\"}\n");
+    // A failed parse carries no credentials object at all (there is no
+    // half-parsed secret to leak or misuse), only the code and the reason.
+    const auto parsed = AwsCredentials::parse("", kNow);
+    CHECK(!parsed.has_value());
+    CHECK(parsed.error().code == std::errc::invalid_argument);
+    CHECK(!parsed.error().reason.empty());
   }
 
   CHECK(!parse_ok(""));
@@ -400,6 +398,106 @@ void test_trust_policy() {
   fs::remove_all(base, ec);
 }
 
+// How trusted_path() walks a path: component by component, following symlinks
+// (at most 40), and refusing anything that is not owned by an accepted owner,
+// is group/other-writable, is a loop, or has a non-directory in the middle.
+// Pinned so the walk can be restructured without changing what it accepts.
+void test_trusted_path_walk() {
+  namespace fs = std::filesystem;
+  if (::geteuid() == 0) {
+    std::printf("SKIP trusted path walk: running as root\n");
+    return;
+  }
+
+  const fs::path base = fs::current_path() / "methuselah-path-walk";
+  std::error_code ec;
+  fs::remove_all(base, ec);
+  fs::create_directories(base / "d", ec);
+  if (ec) {
+    std::printf("SKIP trusted path walk: cannot create test directory\n");
+    return;
+  }
+  fs::permissions(base, fs::perms::owner_all, fs::perm_options::replace, ec);
+  fs::permissions(base / "d", fs::perms::owner_all, fs::perm_options::replace,
+                  ec);
+  std::ofstream(base / "d" / "f") << "x";
+  ::chmod((base / "d" / "f").c_str(), 0644);
+  fs::create_directory_symlink("d", base / "rel", ec);
+  fs::create_directory_symlink(base / "d", base / "abs", ec);
+  fs::create_directory_symlink("d/", base / "trail", ec);
+  fs::create_directory_symlink("../" + base.filename().string() + "/d",
+                               base / "up", ec);
+  fs::create_directory_symlink("/", base / "rootlink", ec);
+  fs::create_symlink("chain2", base / "chain1", ec);
+  fs::create_symlink("d/f", base / "chain2", ec);
+  fs::create_symlink("loop2", base / "loop1", ec);
+  fs::create_symlink("loop1", base / "loop2", ec);
+  // k0 -> d, k1 -> k0, ...: resolving k<n> follows n + 1 symlinks.
+  fs::create_directory_symlink("d", base / "k0", ec);
+  for (int i = 1; i <= 40; ++i) {
+    fs::create_directory_symlink("k" + std::to_string(i - 1),
+                                 base / ("k" + std::to_string(i)), ec);
+  }
+  fs::create_directories(base / "w", ec);
+  ::chmod((base / "w").c_str(), 0777);
+  std::ofstream(base / "w" / "f") << "x";
+
+  TrustPolicy policy;
+  policy.owners = {0, ::geteuid()};
+  const fs::path d = base / "d";
+  if (!Security::trusted_directory(d, policy)) {
+    std::printf("SKIP trusted path walk: test path has untrusted ancestors\n");
+    fs::remove_all(base, ec);
+    return;
+  }
+  const auto dir = [&](const fs::path &p) {
+    return Security::trusted_directory(p, policy);
+  };
+  const auto file = [&](const fs::path &p) {
+    return Security::trusted_file(p, policy);
+  };
+
+  // `.`, `..`, doubled and trailing slashes resolve to the clean path.
+  CHECK(dir(base / "d/") == d);
+  CHECK(dir(fs::path(base.string() + "//d")) == d);
+  CHECK(file(base / "d" / "." / "f") == d / "f");
+  CHECK(file(base / "d" / ".." / "d" / "f") == d / "f");
+  CHECK(file(base / "d" / "f" / "") == d / "f"); // no trailing slash kept
+
+  // Symlinks: relative, absolute, to a directory spelled with a trailing
+  // slash, climbing out with `..`, to `/`, and chained.
+  CHECK(dir(base / "rel") == d);
+  CHECK(file(base / "abs" / "f") == d / "f");
+  CHECK(file(base / "trail" / "f") == d / "f");
+  CHECK(file(base / "up" / "f") == d / "f");
+  CHECK(dir(base / "rootlink" / "etc") == fs::path("/etc"));
+  CHECK(file(base / "chain1") == d / "f");
+  CHECK(!file(base / "loop1").has_value()); // a loop never resolves
+  CHECK(dir(base / "k39") == d);            // 40 symlinks: the limit
+  CHECK(!dir(base / "k40").has_value());    // 41: one too many
+
+  // Refused: group/other-writable, a file in the middle, missing, wrong kind,
+  // relative.
+  CHECK(!dir(base / "w").has_value());
+  CHECK(!file(base / "w" / "f").has_value());
+  CHECK(!file(base / "d" / "f" / "child").has_value());
+  CHECK(!file(d / "missing").has_value());
+  CHECK(!dir(d / "f").has_value());
+  CHECK(!file(d).has_value());
+  CHECK(!file("d/f").has_value());
+
+  // The deepest path PATH_MAX allows is walked, not given up on.
+  fs::path deep = base / "deep";
+  for (int i = 0; i < 1000 && deep.string().size() < 3800; ++i) {
+    deep /= "a";
+  }
+  fs::create_directories(deep, ec);
+  if (!ec) {
+    CHECK(dir(deep) == deep);
+  }
+  fs::remove_all(base, ec);
+}
+
 void test_aws_defaults() {
   const auto options = AwsCliVerifier::default_options();
   const auto service =
@@ -665,6 +763,23 @@ void test_unsafe_mappings() {
                           "(deleted)\n") == V::UnsafeMapping::none);
 }
 
+// A mapping line that ends right after the inode (no padding or path) is still
+// a mapping. Skipping it as "not a map entry" would hide executable anonymous
+// memory from the verifier.
+void test_unsafe_mapping_without_trailing_space() {
+  using V = AwsCliVerifier;
+  CHECK(V::unsafe_mapping("7f30-7f31 rwxp 00000000 00:00 0\n") ==
+        V::UnsafeMapping::anonymous_writable_executable);
+  CHECK(V::unsafe_mapping("7f40-7f41 r-xp 00000000 00:00 0") ==
+        V::UnsafeMapping::anonymous_executable);
+  CHECK(V::unsafe_mapping("7f00-7f10 rw-p 00000000 00:00 0\n") ==
+        V::UnsafeMapping::none);
+  CHECK(V::unsafe_mapping("7f30-7f31 rwxp 00000000 00:00\n") ==
+        V::UnsafeMapping::none); // only four fields: not a mapping
+  CHECK(V::executable_mapping_paths("7f40-7f41 r-xp 00000000 00:00 0\n")
+            .empty()); // anonymous: no path to trust
+}
+
 void test_ptrace_scope_parse() {
   using V = AwsCliVerifier;
   CHECK(V::parse_ptrace_scope("0\n") == 0);
@@ -715,12 +830,12 @@ void test_signer_policy() {
   if (entries) {
     CHECK(entries->size() == 2);
     const auto prod = S::find(*entries, "prod");
-    CHECK(prod.passed() && prod.required());
-    CHECK(prod.fingerprint == std::string(40, 'A')); // normalised
-    CHECK(S::find(*entries, "dev").fingerprint == fpr64);
+    CHECK(prod.has_value() && S::required(prod));
+    CHECK(S::fingerprint(prod) == std::string(40, 'A')); // normalised
+    CHECK(S::fingerprint(S::find(*entries, "dev")) == fpr64);
     // An unlisted profile is simply not enforced.
     const auto other = S::find(*entries, "stage");
-    CHECK(other.passed() && !other.required());
+    CHECK(other.has_value() && !S::required(other));
   }
   CHECK(S::parse("").has_value() && S::parse("")->empty());
   CHECK(!S::parse("prod\n"));                            // no fingerprint
@@ -732,7 +847,7 @@ void test_signer_policy() {
   // An absent policy file enforces nothing; one that cannot be trusted fails
   // closed rather than silently dropping the requirement.
   const auto none = S::load("/nonexistent/methuselah/aws-signers", "prod");
-  CHECK(none.passed() && !none.required());
+  CHECK(none.has_value() && !S::required(none));
   CHECK(!S::parse("../prod " + fpr40));
   CHECK(!S::parse(std::string("prod\0suffix", 11) + " " + fpr40));
   CHECK(!S::parse(std::string(65, 'a') + " " + fpr40));
@@ -744,7 +859,8 @@ void test_signer_policy() {
     return;
   }
   const auto untrusted = S::load(fixture.file, "prod");
-  CHECK(untrusted.result == std::errc::io_error && !untrusted.required());
+  CHECK(!untrusted.has_value() &&
+        untrusted.error().code == std::errc::io_error);
 }
 
 void test_output_channel() {
@@ -1093,14 +1209,14 @@ void test_fd_io() {
   CHECK(raw >= 0);
   {
     UniqueFd fd(raw);
-    CHECK(fd.valid() && fd.get() == raw);
+    CHECK(fd.allocated() && fd.get() == raw);
     UniqueFd moved(std::move(fd));
-    CHECK(!fd.valid() && moved.get() == raw);
+    CHECK(!fd.allocated() && moved.get() == raw);
   }
   CHECK(::fcntl(raw, F_GETFD) == -1 && errno == EBADF);
   UniqueFd none;
-  CHECK(!none.valid());
-  CHECK(none.release() == -1);
+  CHECK(!none.allocated());
+  CHECK(none.get() == -1);
 
   // read_all: an exact fit is accepted, one byte more is too large.
   char path[] = "/tmp/methuselah-fdio-XXXXXX";
@@ -1115,11 +1231,11 @@ void test_fd_io() {
     return read_all(tmp, limit);
   };
   const auto exact = read_with_limit(payload.size());
-  CHECK(exact.status == ReadStatus::ok && exact.data == payload);
+  CHECK(exact && *exact == payload);
   const auto over = read_with_limit(payload.size() - 1);
-  CHECK(over.status == ReadStatus::too_large);
+  CHECK(!over && over.error() == ReadError::too_large);
   const auto roomy = read_with_limit(1U << 20);
-  CHECK(roomy.status == ReadStatus::ok && roomy.data.size() == payload.size());
+  CHECK(roomy && roomy->size() == payload.size());
 
   // read_chunks streams without accumulating, so a sink can stop early.
   CHECK(::lseek(tmp, 0, SEEK_SET) == 0);
@@ -1127,15 +1243,17 @@ void test_fd_io() {
   CHECK(read_chunks(tmp, [&](const char *, std::size_t n) {
           seen += n;
           return true;
-        }) == ReadStatus::ok);
+        }).has_value());
   CHECK(seen == payload.size());
   CHECK(::lseek(tmp, 0, SEEK_SET) == 0);
-  CHECK(read_chunks(tmp, [](const char *, std::size_t) { return false; }) ==
-        ReadStatus::too_large);
+  const auto stopped =
+      read_chunks(tmp, [](const char *, std::size_t) { return false; });
+  CHECK(!stopped && stopped.error() == ReadError::too_large);
 
   ::close(tmp);
   ::unlink(path);
-  CHECK(read_all(-1, 10).status == ReadStatus::io_error);
+  const auto unreadable = read_all(-1, 10);
+  CHECK(!unreadable && unreadable.error() == ReadError::io_error);
 }
 
 void test_read_trusted_file() {
@@ -1253,6 +1371,115 @@ void test_process_info_readers() {
   CHECK(!ProcessInfo::cmdline(999999999).has_value());
 }
 
+// argv() and cmdline() are the same bounded read: a caller whose arguments are
+// larger than the 1 MiB readProc() default (but within ARG_MAX) must still be
+// readable, or verification would reject it.
+void test_process_info_large_argv() {
+  const std::string shell = "/bin/sh";
+  std::vector<std::string> args = {shell, "-c", "sleep 10", "sh"};
+  const std::string chunk(100000, 'a'); // below MAX_ARG_STRLEN per argument
+  std::size_t total = 0;
+  while (total <= (1U << 20) + 100000) {
+    args.push_back(chunk);
+    total += chunk.size() + 1;
+  }
+  auto child = spawn(shell, args, {"PATH=/usr/bin:/bin"});
+  if (child.pid <= 0 || !wait_for_exec(child.pid, shell)) {
+    std::printf("SKIP large argv: could not start a child with %zu bytes of "
+                "arguments\n",
+                total);
+    return;
+  }
+  const auto parsed = ProcessInfo::argv(child.pid);
+  const auto line = ProcessInfo::cmdline(child.pid);
+  CHECK(parsed.has_value());
+  CHECK(line.has_value());
+  if (parsed) {
+    CHECK(parsed->size() == args.size());
+    CHECK(!parsed->empty() && parsed->back() == chunk);
+  }
+  if (line) {
+    CHECK(line->size() > (1U << 20)); // not cut off at the old 1 MiB default
+  }
+}
+
+// "$HOME" is expanded, but "$HOMEDIR" is another variable and must be left
+// alone; the same boundary applies in the middle of a path.
+void test_resolve_path() {
+  const std::string home = home_path().string();
+  CHECK(resolve_path("~", false) == home);
+  CHECK(resolve_path("~/x", false) == home + "/x");
+  CHECK(resolve_path("$HOME", false) == home);
+  CHECK(resolve_path("$HOME/x", false) == home + "/x");
+  CHECK(resolve_path("${HOME}/x", false) == home + "/x");
+  CHECK(resolve_path("$HOME/a/$HOME/b", false) == home + "/a" + home + "/b");
+  CHECK(resolve_path("/a/$HOME-x", false) == "/a/" + home + "-x");
+
+  const auto dir = resolve_path("$HOMEDIR/x", false);
+  CHECK(dir.is_absolute());
+  CHECK(dir.string().find("$HOMEDIR") != std::string::npos);
+  CHECK(dir.filename() == "x");
+  CHECK(resolve_path("/a/$HOME_BACKUP/b", false) == "/a/$HOME_BACKUP/b");
+  CHECK(resolve_path("/a/$HOME2", false) == "/a/$HOME2");
+  CHECK(resolve_path("/a/$HOMEDIR/$HOME", false) == "/a/$HOMEDIR/" + home);
+}
+
+// Config reads INI sections with Boost.PropertyTree. Section names match
+// case-insensitively (ASCII only), and PropertyTree rejects a repeated section
+// or key, which Config::load must keep doing: a policy that says two things
+// about one section must not silently pick one.
+void test_config() {
+  char dir[] = "/tmp/methuselah-config.XXXXXX";
+  if (::mkdtemp(dir) == nullptr) {
+    std::printf("SKIP config: cannot create test directory\n");
+    return;
+  }
+  const std::filesystem::path file = std::filesystem::path(dir) / "config.ini";
+  const auto write = [&](const std::string &text) {
+    std::ofstream(file, std::ios::trunc) << text;
+  };
+  const auto load_throws = [&](const std::filesystem::path &path) {
+    try {
+      (void)Config::load(path);
+      return false;
+    } catch (const std::exception &) {
+      return true;
+    }
+  };
+
+  write("; a comment\n[docker:ghcr.io]\ngpgfile = /home/u/ghcr.gpg\n\n"
+        "[aws:Prod]\ngpgfile=/home/u/prod.gpg\n[empty]\ngpgfile=\n"
+        "[nokey]\nother=1\n");
+  const Config config = Config::load(file);
+  CHECK(config.gpg_file_for("docker:ghcr.io") == "/home/u/ghcr.gpg");
+  CHECK(config.gpg_file_for("DOCKER:GHCR.IO") == "/home/u/ghcr.gpg");
+  CHECK(config.gpg_file_for("aws:prod") == "/home/u/prod.gpg");
+  CHECK(config.gpg_file_for("AWS:PROD") == "/home/u/prod.gpg");
+  CHECK(!config.gpg_file_for("docker:ghcr.i")); // no prefix match
+  CHECK(!config.gpg_file_for("docker:ghcr.ioo"));
+  CHECK(!config.gpg_file_for("missing"));
+  CHECK(!config.gpg_file_for(""));      // no unnamed section
+  CHECK(!config.gpg_file_for("empty")); // empty gpgfile means none
+  CHECK(!config.gpg_file_for("nokey")); // section without a gpgfile key
+
+  write("[a]\ngpgfile=/x\n[a]\ngpgfile=/y\n");
+  CHECK(load_throws(file)); // duplicate section
+  write("[a]\ngpgfile=/x\ngpgfile=/y\n");
+  CHECK(load_throws(file)); // duplicate key
+  CHECK(load_throws(std::filesystem::path(dir) / "no-such-file.ini"));
+
+  // Only ASCII letters fold: bytes of a UTF-8 name are compared as they are,
+  // whatever the process locale.
+  write("[caf\xc3\xa9]\ngpgfile=/x\n");
+  const Config utf8 = Config::load(file);
+  CHECK(utf8.gpg_file_for("caf\xc3\xa9").has_value());
+  CHECK(utf8.gpg_file_for("CAF\xc3\xa9").has_value());
+  CHECK(!utf8.gpg_file_for("CAF\xc3\x89")); // \xc3\x89 is U+00C9, not U+00E9
+
+  std::error_code ec;
+  std::filesystem::remove_all(dir, ec);
+}
+
 void test_traced_caller() {
   const auto shell = Security::trusted_executable("/bin/sh");
   if (!shell) {
@@ -1303,11 +1530,13 @@ int main() {
   test_arguments();
   test_maps();
   test_unsafe_mappings();
+  test_unsafe_mapping_without_trailing_space();
   test_ptrace_scope_parse();
   test_signer_policy();
   test_output_channel();
   test_trusted_file();
   test_trust_policy();
+  test_trusted_path_walk();
   test_aws_defaults();
   test_pin_file_and_hash();
   test_verdict();
@@ -1320,6 +1549,9 @@ int main() {
   test_read_trusted_file();
   test_decrypt_result();
   test_process_info_readers();
+  test_process_info_large_argv();
+  test_resolve_path();
+  test_config();
   test_traced_caller();
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

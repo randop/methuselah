@@ -9,6 +9,17 @@
 namespace methuselah {
 namespace fs = std::filesystem;
 
+namespace {
+
+// Characters that continue a shell variable name: "$HOMEDIR" is a different
+// variable from "$HOME", so it must not be expanded.
+bool continues_variable_name(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_';
+}
+
+} // namespace
+
 fs::path home_path() {
   if (struct passwd *pw = getpwuid(getuid()); pw && pw->pw_dir) {
     return fs::path(pw->pw_dir);
@@ -27,6 +38,10 @@ fs::path resolve_path(std::string path, bool canonicalize) {
 
   std::size_t pos = 0;
   while ((pos = path.find("$HOME", pos)) != std::string::npos) {
+    if (pos + 5 < path.size() && continues_variable_name(path[pos + 5])) {
+      pos += 5; // $HOMEDIR and friends are other variables: leave them alone
+      continue;
+    }
     path.replace(pos, 5, home.string());
     pos += home.string().length();
   }

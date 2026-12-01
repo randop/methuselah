@@ -1,12 +1,10 @@
 #pragma once
 
+#include "methuselah/cli_signer.hpp"
+
 #include <filesystem>
 #include <optional>
-#include <string>
 #include <string_view>
-#include <system_error>
-#include <utility>
-#include <vector>
 
 namespace methuselah {
 
@@ -16,7 +14,8 @@ namespace methuselah {
 // Anyone who can write the encrypted file can encrypt credentials of their own
 // to the user's public key, but only the holder of the signing key can sign
 // them. Because the policy lives in a root-owned file, the user's own
-// processes cannot drop the requirement.
+// processes cannot drop the requirement. The file format and trust rules are
+// CliSigner's; the <key> here is a registry server.
 //
 // File format, one entry per line, '#' comments and blank lines allowed:
 //
@@ -29,22 +28,8 @@ namespace methuselah {
 // root-owned, unreadable, too large, or malformed fails closed; entries whose
 // aliases overlap (for example `docker.io` and `index.docker.io`) are
 // malformed, because they would make the required key depend on lookup order.
-class DockerSigners {
+class DockerSigners final : public CliSigner {
 public:
-  struct Lookup {
-    std::errc result = std::errc::io_error;
-    std::string_view reason{};
-    // Uppercase fingerprint; empty when no signature is required.
-    std::string fingerprint;
-
-    [[nodiscard]] bool passed() const noexcept { return result == std::errc{}; }
-    [[nodiscard]] bool required() const noexcept {
-      return !fingerprint.empty();
-    }
-  };
-
-  using Entries = std::vector<std::pair<std::string, std::string>>;
-
   [[nodiscard]] static std::filesystem::path default_file();
 
   // Reads and checks `file`, then looks `server` up.

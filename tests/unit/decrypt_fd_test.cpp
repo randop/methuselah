@@ -40,7 +40,7 @@ int main(int argc, char **argv) {
 
   const UniqueFd signed_fd(::open(argv[1], O_RDONLY | O_CLOEXEC));
   const UniqueFd unsigned_fd(::open(argv[2], O_RDONLY | O_CLOEXEC));
-  if (!signed_fd.valid() || !unsigned_fd.valid()) {
+  if (!signed_fd.allocated() || !unsigned_fd.allocated()) {
     std::perror("open encrypted fixture");
     return EXIT_FAILURE;
   }

@@ -1,5 +1,7 @@
 #pragma once
 
+#include <boost/scope/scope_exit.hpp>
+
 #include <sodium.h>
 
 #include <algorithm>
@@ -114,6 +116,25 @@ inline void secure_clear(SecureString &s) noexcept {
     ::sodium_memzero(s.data(), s.size());
   }
   s.clear();
+}
+
+// Wipes `secret` when the enclosing scope ends, on every path: return, break
+// and exception. A trailing secure_clear() is skipped by an early exit, so put
+// this guard right after the secret is created. The secret must outlive the
+// guard, and must not be moved from before it runs.
+//
+//   const auto wipe = wipe_on_exit(*password);
+template <typename Secret>
+[[nodiscard]] auto wipe_on_exit(Secret &secret) noexcept {
+  return boost::scope::scope_exit(
+      [&secret]() noexcept { secure_clear(secret); });
+}
+
+// The same for a fixed buffer.
+[[nodiscard]] inline auto wipe_on_exit(void *buffer,
+                                       std::size_t size) noexcept {
+  return boost::scope::scope_exit(
+      [buffer, size]() noexcept { secure_clear(buffer, size); });
 }
 
 // Fixed-size secret buffer in guarded, locked memory, zeroed on creation

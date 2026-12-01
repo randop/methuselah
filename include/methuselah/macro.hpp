@@ -2,6 +2,8 @@
 
 namespace methuselah {
 
-enum class Macro { Unknown, Gpg, Git, Dummy, Ssh, Aws, Docker };
+// The macros Methuselah can run, selected by --macro=<name> (the Docker macro
+// also by the helper's program name). See Application.
+enum class Macro { Gpg, Git, Dummy, Ssh, Aws, Docker };
 
 } // namespace methuselah

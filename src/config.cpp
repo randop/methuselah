@@ -1,6 +1,7 @@
 #include "methuselah/config.hpp"
 
-#include <boost/algorithm/string.hpp>
+#include "methuselah/text_util.hpp"
+
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
@@ -20,7 +21,10 @@ Config Config::load(const std::filesystem::path &path) {
 std::optional<std::string>
 Config::gpg_file_for(std::string_view section) const {
   for (const auto &[name, gpgfile] : entries_) {
-    if (boost::algorithm::iequals(name, section)) {
+    // ASCII-only folding: boost::algorithm::iequals follows the global
+    // locale, so what counts as the same section would depend on the
+    // environment.
+    if (strutil::ascii_iequals(name, section)) {
       if (gpgfile.empty()) {
         return std::nullopt;
       }

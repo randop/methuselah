@@ -11,11 +11,13 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <deque>
 #include <filesystem>
 #include <iostream>
 #include <optional>
 #include <string>
 #include <utility>
+#include <vector>
 
 #include <fcntl.h>
 #include <sys/stat.h>
@@ -56,6 +58,22 @@ bool has_expected_kind(const struct stat &info, const std::string &path,
   return false;
 }
 
+// Puts the non-empty components of `relative` at the front of `queue`, in
+// order. An empty component is only what a trailing slash leaves behind; it
+// names the directory already reached.
+void push_front_components(std::deque<std::string> &queue,
+                           const std::filesystem::path &relative) {
+  std::vector<std::string> parts;
+  for (const auto &part : relative) {
+    if (!part.empty()) {
+      parts.push_back(part.string());
+    }
+  }
+  for (auto it = parts.rbegin(); it != parts.rend(); ++it) {
+    queue.push_front(std::move(*it));
+  }
+}
+
 std::optional<std::filesystem::path>
 trusted_path(const std::filesystem::path &candidate, PathKind kind,
              const TrustPolicy &policy) {
@@ -64,7 +82,12 @@ trusted_path(const std::filesystem::path &candidate, PathKind kind,
   }
 
   std::filesystem::path resolved = "/";
-  auto remaining = candidate.relative_path();
+  // The components still to resolve, the next one first. Taking one off the
+  // front, and splicing a symlink target onto the front, each cost only the
+  // components involved; rebuilding a path of what is left on every step cost
+  // time quadratic in the length of the path.
+  std::deque<std::string> remaining;
+  push_front_components(remaining, candidate.relative_path());
   unsigned links = 0;
   struct stat info{};
   if (::lstat("/", &info) != 0 || !accepted_owner(policy, info.st_uid) ||
@@ -73,13 +96,8 @@ trusted_path(const std::filesystem::path &candidate, PathKind kind,
   }
 
   while (!remaining.empty()) {
-    const auto component = *remaining.begin();
-    std::filesystem::path tail;
-    auto it = remaining.begin();
-    for (++it; it != remaining.end(); ++it) {
-      tail /= *it;
-    }
-    remaining = tail;
+    const std::string component = std::move(remaining.front());
+    remaining.pop_front();
     if (component == ".") {
       continue;
     }
@@ -105,8 +123,7 @@ trusted_path(const std::filesystem::path &candidate, PathKind kind,
       if (target.is_absolute()) {
         resolved = "/";
       }
-      remaining = remaining.empty() ? target.relative_path()
-                                    : target.relative_path() / remaining;
+      push_front_components(remaining, target.relative_path());
       continue;
     }
     if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0 ||
@@ -161,7 +178,7 @@ Security::read_trusted_file(const std::filesystem::path &file,
   }
 
   UniqueFd fd(::open(trusted->c_str(), O_RDONLY | O_NOFOLLOW | O_CLOEXEC));
-  if (!fd.valid()) {
+  if (!fd.allocated()) {
     content.status = Status::cannot_open;
     return content;
   }
@@ -174,17 +191,12 @@ Security::read_trusted_file(const std::filesystem::path &file,
   }
 
   ReadResult read = read_all(fd.get(), max_bytes);
-  switch (read.status) {
-  case ReadStatus::ok:
+  if (read) {
     content.status = Status::ok;
-    content.data = std::move(read.data);
-    break;
-  case ReadStatus::io_error:
-    content.status = Status::cannot_read;
-    break;
-  case ReadStatus::too_large:
-    content.status = Status::too_large;
-    break;
+    content.data = std::move(*read);
+  } else {
+    content.status = read.error() == ReadError::too_large ? Status::too_large
+                                                          : Status::cannot_read;
   }
   return content;
 }
