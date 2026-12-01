@@ -21,9 +21,9 @@ namespace methuselah {
 //
 //   <server> <fingerprint>       e.g.  ghcr.io 0123...(40 or 64 hex digits)
 //
-// The server address is matched exactly (case-sensitively) as Docker sends it
-// to the helper, with the same scheme, trailing-slash, host-only, and Docker
-// Hub aliases as the `[docker:<server>]` sections. An absent file, or a server
+// The server address is matched without regard to ASCII case, with the same
+// scheme, trailing-slash, host-only, and Docker Hub aliases as the
+// `[docker:<server>]` sections. An absent file, or a server
 // without an entry, means no signature is required. A present file that is not
 // root-owned, unreadable, too large, or malformed fails closed; entries whose
 // aliases overlap (for example `docker.io` and `index.docker.io`) are

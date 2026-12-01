@@ -60,30 +60,24 @@ libsodium 1.0.22 under `$HOME/opt/libsodium/current` with
 If `.build` was already configured with a different installation, recreate
 it so Meson detects the new dependency.
 
-Boost 1.92.0 or newer is required: Methuselah uses static
-Boost libraries so there is no `libboost-*-dev` package to install. Most distributions ship an older Boost, so install the
-from the [official Boost release](https://github.com/boostorg/boost/releases/tag/boost-1.92.0).
-`./scripts/deps.sh` does this for you; to do it by hand (`curl` and a C++
-compiler are needed for these commands, and nothing is compiled except `b2`
-itself):
+Methuselah requires Boost 1.92.0 or newer, with static libraries.
+If your distribution ships an older version, run `./scripts/deps.sh` or
+build the required libraries from the [official Boost release](https://github.com/boostorg/boost/releases/tag/boost-1.92.0):
 
 ```bash
 curl -fLO https://github.com/boostorg/boost/releases/download/boost-1.92.0/boost-1.92.0-b2-nodocs.tar.gz
 tar -xzf boost-1.92.0-b2-nodocs.tar.gz
 cd boost-1.92.0
-./bootstrap.sh
-./b2 variant=release install
-mkdir -p "$HOME/opt/boost/current/include"
-cp -RL boost "$HOME/opt/boost/current/include/boost"
+./bootstrap.sh --prefix="$HOME/opt/boost/current"
+./b2 --with-atomic --with-filesystem --with-container --with-context \
+  threading=multi variant=release link=static install
 cd ..
 export BOOST_ROOT="$HOME/opt/boost/current"
 ```
 
-Meson finds the headers through `BOOST_ROOT` (its own `boost` dependency
-refuses a prefix that has no compiled Boost library), then through the
-compiler's default include path, and stops with a clear message when the
-version is older than 1.92.0. Keep `BOOST_ROOT` set when configuring and
-building with a locally installed Boost; nothing is needed at run time.
+Keep `BOOST_ROOT` set when configuring and building with a local installation
+so Meson can find the headers and static libraries. No Boost installation is
+needed at run time.
 
 ### Tests
 

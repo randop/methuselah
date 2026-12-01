@@ -184,6 +184,8 @@ void test_server_names() {
   CHECK(std::find(aliases.begin(), aliases.end(), "index.docker.io") !=
         aliases.end());
   CHECK(docker_server_aliases("https://ghcr.io").front() == "https://ghcr.io");
+  CHECK(has(docker_config_sections("HTTPS://INDEX.DOCKER.IO/v1/"),
+            "docker:docker.io"));
 }
 
 void test_signers() {
@@ -191,11 +193,11 @@ void test_signers() {
   const std::string fpr40(40, 'a');
   const std::string fpr64(64, 'B');
   const auto entries = S::parse("# who signs what\n\nghcr.io " + fpr40 +
-                                "\n  docker.io\t" + fpr64 + "  \n");
+                                "\n  DOCKER.IO\t" + fpr64 + "  \n");
   CHECK(entries.has_value());
   if (entries) {
     CHECK(entries->size() == 2);
-    const auto ghcr = S::find(*entries, "ghcr.io");
+    const auto ghcr = S::find(*entries, "HTTPS://GHCR.IO/v2/");
     CHECK(ghcr.has_value() && S::required(ghcr));
     CHECK(S::fingerprint(ghcr) == std::string(40, 'A')); // normalised
     // The Docker Hub aliases are shared with the configuration lookup.
@@ -215,16 +217,18 @@ void test_signers() {
   // Alias spellings of the same registry would make the key ambiguous.
   CHECK(!S::parse("ghcr.io " + fpr40 + "\nhttps://ghcr.io " + fpr40));
   CHECK(!S::parse("docker.io " + fpr40 + "\nindex.docker.io " + fpr40));
+  CHECK(!S::parse("ghcr.io " + fpr40 + "\nHTTPS://GHCR.IO/v2/ " + fpr64));
+  CHECK(!S::parse("docker.io " + fpr40 + "\nINDEX.DOCKER.IO " + fpr64));
   CHECK(!S::parse("bad server " + fpr40)); // invalid server
   CHECK(!S::parse("bad]server " + fpr40));
   CHECK(!S::parse(std::string(2049, 'a') + " " + fpr40));
 
-  const auto url_entry = S::parse("https://registry.example.com/v2/ " + fpr64);
+  const auto url_entry = S::parse("HTTPS://REGISTRY.EXAMPLE.COM/v2/ " + fpr64);
   CHECK(url_entry.has_value());
   if (url_entry) {
     CHECK(S::fingerprint(S::find(*url_entry, "registry.example.com")) == fpr64);
   }
-  const S::Entries overlapping = {{"https://index.docker.io/v1/", fpr40},
+  const S::Entries overlapping = {{"HTTPS://INDEX.DOCKER.IO/v1/", fpr40},
                                   {"docker.io", fpr64}};
   CHECK(S::fingerprint(S::find(overlapping, "docker.io")) == fpr40);
 

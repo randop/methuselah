@@ -322,8 +322,8 @@ sudo chown root:root /etc/methuselah/docker-signers
 sudo chmod 0644 /etc/methuselah/docker-signers
 ```
 
-The server is matched case-sensitively with the same exact, scheme-less,
-trailing-slash, host-only, and Docker Hub aliases as the configuration
+The server is matched without regard to ASCII case, using the same exact,
+scheme-less, trailing-slash, host-only, and Docker Hub aliases as the configuration
 sections, so `docker.io` covers Docker Hub. A listed server is refused unless
 its file carries a good signature from that key and every signature on the
 file verifies. A server with no entry, or an absent policy file, enforces
@@ -341,7 +341,8 @@ The helper writes no credentials, and exits non-zero, unless the caller:
   not writable by group or others. The running image is matched by inode
   against `/proc/<pid>/exe`, so a copy, a rename, or a binary replaced on disk
   fails;
-- shares the helper's root and mount namespace;
+- stays alive throughout inspection (requires Linux pidfd support, available
+  since Linux 5.3) and shares the helper's root and mount namespace;
 - matches a pinned SHA-256 when `/etc/methuselah/docker-cli.sha256` exists, as
   described above;
 - reports no attached tracer when the helper reads the caller's `TracerPid`,

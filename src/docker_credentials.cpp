@@ -148,9 +148,9 @@ void append_json_string(SecureString &out, std::string_view value) {
 std::string_view strip_scheme(std::string_view server) {
   constexpr std::string_view kHttps = "https://";
   constexpr std::string_view kHttp = "http://";
-  if (server.starts_with(kHttps)) {
+  if (strutil::ascii_iequals(server.substr(0, kHttps.size()), kHttps)) {
     server.remove_prefix(kHttps.size());
-  } else if (server.starts_with(kHttp)) {
+  } else if (strutil::ascii_iequals(server.substr(0, kHttp.size()), kHttp)) {
     server.remove_prefix(kHttp.size());
   }
   return server;
@@ -286,8 +286,9 @@ ServerAliases docker_server_aliases(std::string_view server) {
 
   // Docker's default registry has been spelled several ways over time. Let a
   // single [docker:docker.io] section cover all of them.
-  if (host == "index.docker.io" || host == "registry-1.docker.io" ||
-      host == "docker.io") {
+  if (strutil::ascii_iequals(host, "index.docker.io") ||
+      strutil::ascii_iequals(host, "registry-1.docker.io") ||
+      strutil::ascii_iequals(host, "docker.io")) {
     add("docker.io");
     add("index.docker.io");
     add("registry-1.docker.io");

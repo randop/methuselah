@@ -25,8 +25,10 @@
 #include <vector>
 
 #include <fcntl.h>
+#include <poll.h>
 #include <pwd.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <unistd.h>
 
 namespace methuselah {
@@ -589,6 +591,12 @@ SecurityVerdict CliVerifier::verify(pid_t pid) const {
   if (const auto v = verify_ptrace_policy(); !v.passed()) {
     return v;
   }
+  const UniqueFd caller_pidfd(
+      static_cast<int>(::syscall(SYS_pidfd_open, pid, 0U)));
+  if (!caller_pidfd.allocated()) {
+    return SecurityVerdict(std::errc::io_error,
+                           "cannot obtain caller process handle");
+  }
   if (const auto v = verify_not_traced(pid); !v.passed()) {
     return v;
   }
@@ -611,10 +619,13 @@ SecurityVerdict CliVerifier::verify(pid_t pid) const {
     return v;
   }
 
-  // The caller must still be the same process we started inspecting.
+  // A pidfd becomes readable on exit even if the PID has since been reused.
+  // Check it after the last numeric PID lookup, and still check for exec.
   struct stat after{};
+  struct pollfd caller_event{.fd = caller_pidfd.get(), .events = POLLIN,
+                             .revents = 0};
   if (::stat(caller.exe_link.c_str(), &after) != 0 ||
-      !same_file(caller.running, after)) {
+      !same_file(caller.running, after) || ::poll(&caller_event, 1, 0) != 0) {
     return SecurityVerdict(std::errc::io_error,
                            "caller changed during verification");
   }

@@ -2,6 +2,7 @@
 
 #include "methuselah/docker_credentials.hpp"
 #include "methuselah/security.hpp"
+#include "methuselah/text_util.hpp"
 
 #include <boost/container/flat_set.hpp>
 
@@ -24,7 +25,9 @@ DockerSigners::parse(std::string_view text) {
     if (!valid_docker_server(server)) {
       return false;
     }
-    for (const auto &alias : docker_server_aliases(server)) {
+    // Fold before expanding so one entry's aliases are deduplicated by case.
+    const auto aliases = docker_server_aliases(strutil::ascii_lower(server));
+    for (const auto &alias : aliases) {
       if (!claimed.insert(alias).second) {
         return false;
       }
@@ -35,9 +38,9 @@ DockerSigners::parse(std::string_view text) {
 
 DockerSigners::Lookup DockerSigners::find(const Entries &entries,
                                           std::string_view server) {
-  const auto aliases = docker_server_aliases(server);
+  const auto aliases = docker_server_aliases(strutil::ascii_lower(server));
   for (const auto &[name, fingerprint] : entries) {
-    const auto policy_aliases = docker_server_aliases(name);
+    const auto policy_aliases = docker_server_aliases(strutil::ascii_lower(name));
     if (std::any_of(policy_aliases.begin(), policy_aliases.end(),
                     [&](const auto &alias) {
                       return std::find(aliases.begin(), aliases.end(), alias) !=
