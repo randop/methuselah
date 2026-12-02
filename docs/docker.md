@@ -110,7 +110,7 @@ account's home from the password database, not to the overridden Docker
 ### 2. Map servers in Methuselah
 
 Each registry that uses the helper needs a `[docker:…]` entry in
-`~/.config/pinentry.methuselah`:
+`~/.config/methuselah.conf`:
 
 ```ini
 [docker:ghcr.io]
@@ -194,7 +194,7 @@ GNUPGHOME="${GNUPGHOME:-$HOME/.gnupg}" HOME=/etc/methuselah/docker-home \
 environment and would otherwise look for the keyring under the overridden
 `HOME`. The helper resolves its own configuration and `gpgfile` paths from the
 password database, so the override does not hide
-`~/.config/pinentry.methuselah` or `~/.docker/…`.
+`~/.config/methuselah.conf` or `~/.docker/…`.
 
 To avoid typing the prefix, add a shell function to `~/.bashrc` or
 `~/.zshrc`:

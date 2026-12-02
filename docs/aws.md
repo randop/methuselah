@@ -98,7 +98,7 @@ Error text never includes those values.
 ### 2. Map profiles in Methuselah
 
 Each AWS CLI profile that uses the helper needs an `[aws:…]` entry in
-`~/.config/pinentry.methuselah`. Several AWS CLI profiles can point at the same
+`~/.config/methuselah.conf`. Several AWS CLI profiles can point at the same
 Methuselah profile if they share credentials:
 
 ```ini
@@ -152,7 +152,7 @@ Add this to `/etc/methuselah/aws-home/.aws/config`:
 credential_process = /usr/local/bin/methuselah --macro=aws
 ```
 
-And this to `~/.config/pinentry.methuselah`:
+And this to `~/.config/methuselah.conf`:
 
 ```ini
 [aws:default]
@@ -180,7 +180,7 @@ Add this to `/etc/methuselah/aws-home/.aws/config`:
 credential_process = /usr/local/bin/methuselah --macro=aws prod
 ```
 
-And this to `~/.config/pinentry.methuselah`:
+And this to `~/.config/methuselah.conf`:
 
 ```ini
 [aws:prod]
@@ -213,7 +213,7 @@ credential_process = /usr/local/bin/methuselah --macro=aws stage
 credential_process = /usr/local/bin/methuselah --macro=aws prod
 ```
 
-And this to `~/.config/pinentry.methuselah`:
+And this to `~/.config/methuselah.conf`:
 
 ```ini
 [aws:dev]
@@ -416,7 +416,7 @@ absolute path.
 
 ### Map the entries in Methuselah
 
-Add one `[aws:…]` section per profile to `~/.config/pinentry.methuselah`
+Add one `[aws:…]` section per profile to `~/.config/methuselah.conf`
 instead of the `~/.aws/*.credentials.gpg` paths from step 2, and point
 `gpgfile` at the pass file:
 
@@ -519,7 +519,7 @@ account, user, and ARN for the credential set.
 ### Troubleshooting
 
 - `no [aws:<profile>] gpgfile`: add the matching `[aws:<profile>]` section to
-  `~/.config/pinentry.methuselah`.
+  `~/.config/methuselah.conf`.
 - `must be a regular file owned by you and not writable by group or others`:
   confirm that the file is not a symlink and run the `chmod` above.
 - Credential decryption fails: confirm that a private key for one of the

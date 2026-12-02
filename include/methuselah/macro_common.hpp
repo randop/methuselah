@@ -12,7 +12,7 @@ namespace methuselah {
 inline constexpr char kDefaultMessage[] =
     "Enter the passphrase to     \nunlock your credentials.     ";
 
-inline constexpr char kConfigFile[] = "$HOME/.config/pinentry.methuselah";
+inline constexpr char kConfigFile[] = "$HOME/.config/methuselah.conf";
 
 // Loads the user's configuration. On failure, says why on stderr and returns
 // nullopt.
