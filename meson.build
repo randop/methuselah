@@ -129,6 +129,7 @@ config_h = configure_file(
 # one static library so the executable and every unit test share a single
 # source list instead of repeating it.
 core_sources = files(
+    'src/assuan_text.cpp',
     'src/aws_cli_verifier.cpp',
     'src/aws_credentials.cpp',
     'src/aws_signers.cpp',
@@ -245,3 +246,13 @@ test(
     find_program('sh'),
     args: files('tests/unit/decrypt_fd_fixtures.sh') + [decrypt_fd_test],
 )
+
+pinentry_unit_tests = executable(
+    'methuselah-pinentry-unit-tests',
+    files('src/assuan_text.cpp', 'tests/unit/pinentry_test.cpp'),
+    include_directories: include_directories('include'),
+    cpp_args: ['-Wall', '-Wextra'],
+    build_by_default: false,
+    install: false,
+)
+test('pinentry dialog text', pinentry_unit_tests)

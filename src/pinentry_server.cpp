@@ -1,5 +1,6 @@
 #include "methuselah/pinentry_server.hpp"
 
+#include "methuselah/assuan_text.hpp"
 #include "methuselah/macro_common.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
@@ -39,6 +40,7 @@ private:
   static gpg_error_t cmd_confirm(assuan_context_t ctx, char *line);
 
   gpg_error_t on_getpin(assuan_context_t ctx);
+  [[nodiscard]] std::string compose_message() const;
 
   std::string title_;
   std::string description_;
@@ -51,25 +53,25 @@ private:
 
 gpg_error_t PinentryServer::Impl::cmd_setdesc(assuan_context_t ctx,
                                               char *line) {
-  self(ctx)->description_ = (line && *line) ? line : "";
+  self(ctx)->description_ = decode_assuan_text(line);
   return 0;
 }
 
 gpg_error_t PinentryServer::Impl::cmd_setprompt(assuan_context_t ctx,
                                                 char *line) {
-  self(ctx)->prompt_ = (line && *line) ? line : "";
+  self(ctx)->prompt_ = decode_assuan_text(line);
   return 0;
 }
 
 gpg_error_t PinentryServer::Impl::cmd_settitle(assuan_context_t ctx,
                                                char *line) {
-  self(ctx)->title_ = (line && *line) ? line : "";
+  self(ctx)->title_ = decode_assuan_text(line);
   return 0;
 }
 
 gpg_error_t PinentryServer::Impl::cmd_seterror(assuan_context_t ctx,
                                                char *line) {
-  self(ctx)->error_message_ = (line && *line) ? line : "";
+  self(ctx)->error_message_ = decode_assuan_text(line);
   return 0;
 }
 
@@ -95,7 +97,30 @@ gpg_error_t PinentryServer::Impl::cmd_confirm(assuan_context_t /*ctx*/,
   return gpg_error(GPG_ERR_NOT_CONFIRMED);
 }
 
+std::string PinentryServer::Impl::compose_message() const {
+  std::string message = description_.empty() ? dialog_message_ : description_;
+  const auto append_line = [&message](const std::string &line) {
+    if (line.empty()) {
+      return;
+    }
+    if (!message.empty() && message.back() != '\n') {
+      message.push_back('\n');
+    }
+    message.append(line);
+  };
+  // Show what gpg-agent reports in the same scrollable text area as the SSH
+  // passphrase prompt, so long key descriptions stay readable.
+  append_line(error_message_);
+  append_line(prompt_);
+  return message;
+}
+
 gpg_error_t PinentryServer::Impl::on_getpin(assuan_context_t ctx) {
+  // Like pinentry, show a reported error once; gpg-agent only sends it for the
+  // attempt that failed, not for every later GETPIN.
+  const std::string message = compose_message();
+  error_message_.clear();
+
   UiSession ui(load_ui_settings());
   if (!ui.ready()) {
     return gpg_error(GPG_ERR_CANCELED);
@@ -103,7 +128,7 @@ gpg_error_t PinentryServer::Impl::on_getpin(assuan_context_t ctx) {
 
   PromptOptions options;
   options.title = title_;
-  options.message = dialog_message_;
+  options.message = message;
   options.timeout_seconds = timeout_;
 
   std::optional<SecureString> pass = ui.prompt_password(options);

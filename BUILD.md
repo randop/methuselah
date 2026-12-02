@@ -84,7 +84,7 @@ The unit tests need neither raylib nor GPG, except the decrypt test, which
 needs `gpg` and `gpgconf`. They are not built by default:
 
 ```bash
-meson compile -C .build methuselah-unit-tests methuselah-docker-unit-tests methuselah-decrypt-fd-test
+meson compile -C .build methuselah-unit-tests methuselah-docker-unit-tests methuselah-decrypt-fd-test methuselah-pinentry-unit-tests
 meson test -C .build
 ```
 
