@@ -124,8 +124,8 @@ ConfirmationPromptLayout confirmation_prompt_layout(Rectangle window) {
   return layout;
 }
 
-float confirmation_text_height(std::string_view text, float width, Font font,
-                               int size) {
+float wrapped_text_height(std::string_view text, float width, Font font,
+                          int size) {
   const int spacing = GuiGetStyle(DEFAULT, TEXT_SPACING);
   const int line_height = size + GuiGetStyle(DEFAULT, TEXT_LINE_SPACING);
   float height = 0.0f;
@@ -152,39 +152,31 @@ PasswordPromptLayout password_prompt_layout(Rectangle window,
   constexpr float kButtonPadding = 12.0f;
   constexpr float kInputHeight = 26.0f;
   constexpr float kRevealGap = 4.0f;
-
-  const int text_size = GuiGetStyle(DEFAULT, TEXT_SIZE);
-  const int message_input_height = static_cast<int>(
-      window.height - kStatusBarHeight - GuiGetStyle(STATUSBAR, BORDER_WIDTH) -
-      kButtonHeight - 2.0f * kButtonPadding);
+  constexpr float kMessagePadding = 24.0f;
+  constexpr float kMessageTop = 44.0f;
+  constexpr float kMessageGap = 12.0f;
 
   PasswordPromptLayout layout;
-  if (message != nullptr) {
-    const int message_width = GuiGetTextWidth(message) + 2;
-    layout.message = {window.x + window.width / 2.0f - message_width / 2.0f,
-                      window.y + kStatusBarHeight +
-                          message_input_height / 4.0f - text_size / 2.0f,
-                      static_cast<float>(message_width),
-                      static_cast<float>(text_size)};
-  }
+  const float button_y =
+      window.y + window.height - kButtonHeight - kButtonPadding;
 
   layout.input.x = window.x + kButtonPadding;
-  layout.input.y = window.y + kStatusBarHeight - kInputHeight / 2.0f;
+  layout.input.width = window.width - 2.0f * kButtonPadding;
+  layout.input.height = kInputHeight;
   if (message == nullptr) {
     layout.input.y = window.y + kStatusBarHeight + kButtonPadding;
   } else {
-    layout.input.y +=
-        static_cast<float>(message_input_height / 2 + message_input_height / 4);
+    layout.input.y = button_y - kMessageGap - kInputHeight;
+    const float message_y = window.y + kMessageTop;
+    layout.message = {window.x + kMessagePadding, message_y,
+                      window.width - 2.0f * kMessagePadding,
+                      layout.input.y - kMessageGap - message_y};
   }
-  layout.input.width = window.width - 2.0f * kButtonPadding;
-  layout.input.height = kInputHeight;
 
   layout.reveal = {layout.input.x + layout.input.width - kInputHeight,
                    layout.input.y, kInputHeight, kInputHeight};
   layout.input.width -= kRevealGap + kInputHeight;
 
-  const float button_y =
-      window.y + window.height - kButtonHeight - kButtonPadding;
   const float button_width = (window.width - 3.0f * kButtonPadding) / 2.0f;
   layout.continue_button = {window.x + kButtonPadding, button_y, button_width,
                             kButtonHeight};
@@ -370,6 +362,18 @@ UiSession::prompt_password(const PromptOptions &options) {
                       impl_->screen_height / 2 - 125, 600, 250};
   const PasswordPromptLayout layout =
       password_prompt_layout(box, options.message.c_str());
+  const float panel_border = GuiGetStyle(DEFAULT, BORDER_WIDTH);
+  const float content_width = layout.message.width - 2.0f * panel_border -
+                              GuiGetStyle(LISTVIEW, SCROLLBAR_WIDTH);
+  const float label_inset =
+      GuiGetStyle(LABEL, TEXT_PADDING) + GuiGetStyle(LABEL, BORDER_WIDTH);
+  const int previous_text_size = GuiGetStyle(DEFAULT, TEXT_SIZE);
+  const int label_text_size = std::max(1, previous_text_size * 5 / 6);
+  const float content_height =
+      wrapped_text_height(options.message, content_width - 2.0f * label_inset,
+                          impl_->font, label_text_size) +
+      2.0f * label_inset;
+  Vector2 scroll{0.0f, panel_border};
 
   // The undecorated window can open behind the caller. Pull it forward so
   // those first keystrokes reach the focused passphrase field.
@@ -402,8 +406,26 @@ UiSession::prompt_password(const PromptOptions &options) {
 
     if (layout.message.width > 0.0f) {
       const int previous_alignment = GuiGetStyle(LABEL, TEXT_ALIGNMENT);
-      GuiSetStyle(LABEL, TEXT_ALIGNMENT, TEXT_ALIGN_CENTER);
-      GuiLabel(layout.message, options.message.c_str());
+      const int previous_vertical =
+          GuiGetStyle(DEFAULT, TEXT_ALIGNMENT_VERTICAL);
+      const int previous_wrap = GuiGetStyle(DEFAULT, TEXT_WRAP_MODE);
+      Rectangle view{};
+      GuiScrollPanel(layout.message, nullptr,
+                     {0, 0, content_width, content_height}, &scroll, &view);
+      GuiSetStyle(LABEL, TEXT_ALIGNMENT, TEXT_ALIGN_LEFT);
+      GuiSetStyle(DEFAULT, TEXT_SIZE, label_text_size);
+      GuiSetStyle(DEFAULT, TEXT_ALIGNMENT_VERTICAL, TEXT_ALIGN_TOP);
+      GuiSetStyle(DEFAULT, TEXT_WRAP_MODE, TEXT_WRAP_WORD);
+      BeginScissorMode(static_cast<int>(view.x), static_cast<int>(view.y),
+                       static_cast<int>(view.width),
+                       static_cast<int>(view.height));
+      GuiLabel(
+          {view.x, layout.message.y + scroll.y, content_width, content_height},
+          options.message.c_str());
+      EndScissorMode();
+      GuiSetStyle(DEFAULT, TEXT_WRAP_MODE, previous_wrap);
+      GuiSetStyle(DEFAULT, TEXT_ALIGNMENT_VERTICAL, previous_vertical);
+      GuiSetStyle(DEFAULT, TEXT_SIZE, previous_text_size);
       GuiSetStyle(LABEL, TEXT_ALIGNMENT, previous_alignment);
     }
 
@@ -486,9 +508,8 @@ bool UiSession::confirm(const ConfirmationOptions &options) {
   const int previous_text_size = GuiGetStyle(DEFAULT, TEXT_SIZE);
   const int label_text_size = std::max(1, previous_text_size * 5 / 6);
   const float content_height =
-      confirmation_text_height(options.message,
-                               content_width - 2.0f * label_inset, impl_->font,
-                               label_text_size) +
+      wrapped_text_height(options.message, content_width - 2.0f * label_inset,
+                          impl_->font, label_text_size) +
       2.0f * label_inset;
   Vector2 scroll{0.0f, panel_border};
 
