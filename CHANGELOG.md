@@ -5,6 +5,13 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.5] - 2026-12-02
+
+### Changed
+- The SSH passphrase dialog shows the prompt OpenSSH supplies, such as
+  `Enter passphrase for key '/home/user/.ssh/id_rsa':`, so the key being
+  unlocked is visible. A missing or empty prompt keeps the generic message.
+
 ## [0.9.4] - 2026-12-02
 
 ### Fixed
