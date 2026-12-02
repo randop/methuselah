@@ -9,11 +9,15 @@
 
 namespace methuselah {
 
-// Optional dialog decorations, read from the `[ui]` section. Both are off
-// unless the configuration turns them on.
+// Dialog color scheme, selected by the `theme` key in the `[ui]` section.
+enum class Theme { light, dark };
+
+// Optional dialog settings, read from the `[ui]` section. Decorations are off
+// unless the configuration turns them on; the theme defaults to light.
 struct UiSettings {
   bool fps = false;         // `fps`: show the frame rate counter.
   bool project_tag = false; // `project_tag`: show the name and version banner.
+  Theme theme = Theme::light; // `theme`: dialog color scheme.
 };
 
 class Config {

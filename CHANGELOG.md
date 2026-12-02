@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.8] - 2026-12-02
+
+### Added
+- `theme` option in the `[ui]` section of `~/.config/methuselah.conf` selects
+  the dialog color scheme. `theme=light` keeps the existing light dialog;
+  `theme=dark` uses a dark palette with light text, raised controls, and an
+  orange focus color. The value is case-insensitive and defaults to `light`.
+  An unknown value is rejected like any other parse error.
+
+### Changed
+- The passphrase dialog is 10% larger, with its input field, reveal button,
+  message area, and action buttons scaled to match.
+
 ## [0.9.7] - 2026-12-02
 
 ### Changed

@@ -179,6 +179,7 @@ sources = files(
     'src/pinentry_server.cpp',
     'src/signal_guard.cpp',
     'src/ui_session.cpp',
+    'src/ui_theme.cpp',
 )
 
 # Executable

@@ -4,6 +4,7 @@
 #include "hack_font.h"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
+#include "methuselah/ui_theme.hpp"
 #include "shader_sdf.h"
 
 #include "raylib.h"
@@ -102,6 +103,13 @@ struct ConfirmationPromptLayout {
   Rectangle accept_button{};
 };
 
+// The passphrase dialog is 10% larger than its original 600x250 layout so the
+// input, buttons, and message area grow together instead of leaving empty
+// space around fixed-size controls.
+constexpr float kPassphraseScale = 1.1f;
+constexpr float kPassphraseWidth = 600.0f * kPassphraseScale;
+constexpr float kPassphraseHeight = 300.0f * kPassphraseScale;
+
 ConfirmationPromptLayout confirmation_prompt_layout(Rectangle window) {
   constexpr float kPadding = 24.0f;
   constexpr float kButtonHeight = 36.0f;
@@ -147,14 +155,16 @@ float wrapped_text_height(std::string_view text, float width, Font font,
 
 PasswordPromptLayout password_prompt_layout(Rectangle window,
                                             const char *message) {
+  // GuiWindowBox keeps a fixed title bar; everything else follows the dialog
+  // scale so the controls keep their proportions.
   constexpr float kStatusBarHeight = 24.0f;
-  constexpr float kButtonHeight = 24.0f;
-  constexpr float kButtonPadding = 12.0f;
-  constexpr float kInputHeight = 26.0f;
-  constexpr float kRevealGap = 4.0f;
-  constexpr float kMessagePadding = 24.0f;
-  constexpr float kMessageTop = 44.0f;
-  constexpr float kMessageGap = 12.0f;
+  constexpr float kButtonHeight = 24.0f * kPassphraseScale;
+  constexpr float kButtonPadding = 12.0f * kPassphraseScale;
+  constexpr float kInputHeight = 26.0f * kPassphraseScale;
+  constexpr float kRevealGap = 4.0f * kPassphraseScale;
+  constexpr float kMessagePadding = 24.0f * kPassphraseScale;
+  constexpr float kMessageTop = 44.0f * kPassphraseScale;
+  constexpr float kMessageGap = 12.0f * kPassphraseScale;
 
   PasswordPromptLayout layout;
   const float button_y =
@@ -261,6 +271,7 @@ void draw_password_overlay(Rectangle input, const char *password,
 
 struct UiSession::Impl {
   Font font{};
+  Color accent{};
   float screen_width = 0.0f;
   float screen_height = 0.0f;
   bool ready = false;
@@ -306,6 +317,11 @@ UiSession::UiSession(UiSettings settings) : impl_(std::make_unique<Impl>()) {
 
   Vector2 dpiScale = GetWindowScaleDPI();
   float uiScale = dpiScale.x;
+
+  // The first raygui style call loads its default style, which would replace
+  // a font set before it; apply the theme first so the dialog font survives.
+  apply_theme(impl_->settings.theme);
+  impl_->accent = theme_accent(impl_->settings.theme);
 
   GuiSetFont(impl_->font);
   GuiSetStyle(DEFAULT, TEXT_SIZE, (int)(24 * uiScale));
@@ -358,8 +374,9 @@ UiSession::prompt_password(const PromptOptions &options) {
   int result = 0; // 0 = open, 1 = OK, -1 = Cancel/timeout/window close
   const double start = GetTime();
 
-  const Rectangle box{impl_->screen_width / 2 - 300,
-                      impl_->screen_height / 2 - 125, 600, 250};
+  const Rectangle box{impl_->screen_width / 2 - kPassphraseWidth / 2,
+                      impl_->screen_height / 2 - kPassphraseHeight / 2,
+                      kPassphraseWidth, kPassphraseHeight};
   const PasswordPromptLayout layout =
       password_prompt_layout(box, options.message.c_str());
   const float panel_border = GuiGetStyle(DEFAULT, BORDER_WIDTH);
@@ -392,7 +409,7 @@ UiSession::prompt_password(const PromptOptions &options) {
     BeginShaderMode(sdfShader);
     if (impl_->settings.project_tag) {
       DrawTextEx(impl_->font, PROJECT_TAG, {40.0f, 40.0f}, 48.0f, 1.0f,
-                 DARKBLUE);
+                 impl_->accent);
     }
     if (impl_->settings.fps) {
       DrawFPS(static_cast<int>(impl_->screen_width) - 120, 20);
@@ -522,7 +539,7 @@ bool UiSession::confirm(const ConfirmationOptions &options) {
     BeginShaderMode(sdfShader);
     if (impl_->settings.project_tag) {
       DrawTextEx(impl_->font, PROJECT_TAG, {40.0f, 40.0f}, 48.0f, 1.0f,
-                 DARKBLUE);
+                 impl_->accent);
     }
     if (impl_->settings.fps) {
       DrawFPS(static_cast<int>(impl_->screen_width) - 120, 20);
