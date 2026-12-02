@@ -67,7 +67,7 @@ std::optional<DecryptResult> unlock(int fd, const std::filesystem::path &file,
   }
 
   UiSession::install_log_callback();
-  UiSession ui;
+  UiSession ui(load_ui_settings());
   if (!ui.ready()) {
     return std::nullopt;
   }

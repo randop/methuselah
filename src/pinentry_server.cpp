@@ -1,5 +1,6 @@
 #include "methuselah/pinentry_server.hpp"
 
+#include "methuselah/macro_common.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
 #include "methuselah/ui_session.hpp"
@@ -95,7 +96,7 @@ gpg_error_t PinentryServer::Impl::cmd_confirm(assuan_context_t /*ctx*/,
 }
 
 gpg_error_t PinentryServer::Impl::on_getpin(assuan_context_t ctx) {
-  UiSession ui;
+  UiSession ui(load_ui_settings());
   if (!ui.ready()) {
     return gpg_error(GPG_ERR_CANCELED);
   }

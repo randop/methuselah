@@ -56,7 +56,7 @@ int run_git_flow(const GitPredicate &predicate) {
   }
 
   UiSession::install_log_callback();
-  UiSession ui;
+  UiSession ui(config.ui());
   if (!ui.ready()) {
     return EXIT_FAILURE;
   }

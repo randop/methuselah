@@ -16,7 +16,7 @@ namespace methuselah {
 // UI. It reads and verifies nothing, so it never touches credentials.
 int run_dummy_macro(int, char **, const Security &) {
   UiSession::install_debug_callback();
-  UiSession ui;
+  UiSession ui(load_ui_settings());
   if (!ui.ready()) {
     return EXIT_FAILURE;
   }

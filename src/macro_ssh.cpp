@@ -17,7 +17,7 @@ namespace {
 
 int run_ssh_flow() {
   UiSession::install_log_callback();
-  UiSession ui;
+  UiSession ui(load_ui_settings());
   if (!ui.ready()) {
     return EXIT_FAILURE;
   }

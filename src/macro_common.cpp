@@ -2,6 +2,7 @@
 
 #include "methuselah/macro_common.hpp"
 
+#include "methuselah/path.hpp"
 #include "methuselah/signal_guard.hpp"
 
 #include <spdlog/spdlog.h>
@@ -25,6 +26,19 @@ std::optional<Config> load_config(const std::filesystem::path &config_path) {
   } catch (const std::exception &ex) {
     std::cerr << "Failed to parse config file: " << ex.what() << '\n';
     return std::nullopt;
+  }
+}
+
+UiSettings load_ui_settings() {
+  try {
+    const std::filesystem::path config_path = resolve_path(kConfigFile);
+    if (!std::filesystem::exists(config_path)) {
+      return {};
+    }
+    return Config::load(config_path).ui();
+  } catch (const std::exception &ex) {
+    SPDLOG_TRACE("ui settings unavailable, using defaults: {}", ex.what());
+    return {};
   }
 }
 

@@ -5,6 +5,32 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] - 2026-12-02
+
+### Added
+- `[ui]` section in `~/.config/methuselah.conf` with two options for the
+  passphrase dialog, both defaulting to `false`:
+  - `fps=true` shows the frame rate counter.
+  - `project_tag=true` shows the name and version banner.
+
+  Values are `true`/`false`, `yes`/`no`, `on`/`off`, or `1`/`0`, in any case.
+  Key names are case-sensitive. A value that is none of these is rejected when
+  the file is read, like any other parse error.
+- `UiSettings` and `Config::ui()`. The `[ui]` section is parsed with the rest
+  of the configuration and is never treated as a host, so it cannot map to a
+  GPG file.
+- `load_ui_settings()` for the flows that do not otherwise read the
+  configuration (SSH, dummy, credential flow, pinentry). A missing or
+  unreadable file, or a bad value, falls back to the defaults, so the
+  passphrase dialog always opens.
+
+### Changed
+- The passphrase dialog no longer shows the frame rate counter or the project
+  tag banner by default. Add `fps=true` and `project_tag=true` under `[ui]` to
+  bring them back.
+- `UiSession` takes the settings as a constructor argument; with none given,
+  both decorations stay off.
+
 ## [0.9.2] - 2026-12-02
 
 ### Changed

@@ -221,9 +221,11 @@ struct UiSession::Impl {
   float screen_height = 0.0f;
   bool ready = false;
   bool font_loaded = false;
+  UiSettings settings{};
 };
 
-UiSession::UiSession() : impl_(std::make_unique<Impl>()) {
+UiSession::UiSession(UiSettings settings) : impl_(std::make_unique<Impl>()) {
+  impl_->settings = settings;
   SetConfigFlags(FLAG_WINDOW_UNDECORATED | FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT |
                  FLAG_WINDOW_HIGHDPI);
   InitWindow(800, 600, PROJECT_NAME);
@@ -332,8 +334,13 @@ UiSession::prompt_password(const PromptOptions &options) {
     ClearBackground(GetColor(GuiGetStyle(DEFAULT, BACKGROUND_COLOR)));
 
     BeginShaderMode(sdfShader);
-    DrawTextEx(impl_->font, PROJECT_TAG, {40.0f, 40.0f}, 48.0f, 1.0f, DARKBLUE);
-    DrawFPS(impl_->screen_width - 120, 20);
+    if (impl_->settings.project_tag) {
+      DrawTextEx(impl_->font, PROJECT_TAG, {40.0f, 40.0f}, 48.0f, 1.0f,
+                 DARKBLUE);
+    }
+    if (impl_->settings.fps) {
+      DrawFPS(static_cast<int>(impl_->screen_width) - 120, 20);
+    }
 
     // GuiTextInputBox() reveals the raw password while it is being edited, so
     // draw the dialog here with a hidden text field and an overlay instead.

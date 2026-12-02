@@ -5,7 +5,30 @@
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
+#include <stdexcept>
+#include <string>
+
 namespace methuselah {
+namespace {
+
+constexpr std::string_view kUiSection = "ui";
+
+// Reads an on/off value. A value that is not clearly one or the other is an
+// error rather than a silent "off": a typo must not hide what was asked for.
+bool parse_flag(std::string_view key, std::string_view raw) {
+  const std::string value = strutil::ascii_lower(strutil::trim(raw));
+  if (value == "true" || value == "yes" || value == "on" || value == "1") {
+    return true;
+  }
+  if (value == "false" || value == "no" || value == "off" || value == "0") {
+    return false;
+  }
+  throw std::runtime_error("[" + std::string(kUiSection) + "] " +
+                           std::string(key) +
+                           " must be true or false, not '" + value + "'");
+}
+
+} // namespace
 
 Config Config::load(const std::filesystem::path &path) {
   boost::property_tree::ptree pt;
@@ -13,6 +36,16 @@ Config Config::load(const std::filesystem::path &path) {
 
   Config config;
   for (const auto &[host, subtree] : pt) {
+    // `[ui]` holds settings, not a host, so it never maps to a gpg file.
+    if (strutil::ascii_iequals(host, kUiSection)) {
+      if (const auto fps = subtree.get_optional<std::string>("fps")) {
+        config.ui_.fps = parse_flag("fps", *fps);
+      }
+      if (const auto tag = subtree.get_optional<std::string>("project_tag")) {
+        config.ui_.project_tag = parse_flag("project_tag", *tag);
+      }
+      continue;
+    }
     config.entries_.emplace_back(host, subtree.get<std::string>("gpgfile", ""));
   }
   return config;

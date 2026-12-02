@@ -1,5 +1,6 @@
 #pragma once
 
+#include "methuselah/config.hpp"
 #include "methuselah/secure_memory.hpp"
 
 #include <memory>
@@ -16,7 +17,9 @@ struct PromptOptions {
 
 class UiSession {
 public:
-  UiSession();
+  // `settings` picks the optional decorations; with none given, the dialog
+  // shows neither the frame rate nor the project tag.
+  explicit UiSession(UiSettings settings = {});
   ~UiSession();
 
   UiSession(const UiSession &) = delete;
