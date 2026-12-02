@@ -32,8 +32,10 @@ Methuselah is a command-line project focused on credential handling across Git, 
   stay GPG-encrypted and are released only to a verified, root-managed Docker
   CLI.
 
----
-For additional build options and instructions, see [BUILD.md](BUILD.md).
+## Source code
+Build this release yourself with the [build instructions](BUILD.md).
+
+## Setup
 For AWS CLI setup and verification details, see [docs/aws.md](docs/aws.md).
 For Docker credential helper setup and verification details, see
 [docs/docker.md](docs/docker.md).

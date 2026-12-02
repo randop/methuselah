@@ -1,6 +1,10 @@
 #!/bin/sh
 set -eu
 
+if [ "${1-}" = "--wipe" ]; then
+  rm -rf .build
+fi
+
 OPT_PREFIX=$HOME/opt
 X11_PREFIX=${OPT_PREFIX}/x11/current
 

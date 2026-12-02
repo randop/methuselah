@@ -56,14 +56,14 @@ if boost_is_compatible; then
   echo "boost: OK"
 else
   mkdir -p "${BOOST_ROOT}"
-  cd "${OPT_PREFIX}/boost"
   echo "Downloading boost $BOOST_VERSION ..."
-  wget -c "https://github.com/boostorg/boost/releases/download/${BOOST_STRING}/${BOOST_ARCHIVE}"
+  wget --no-config -c --timeout=30 --tries=5 -P "${OPT_PREFIX}/boost/" "https://github.com/boostorg/boost/releases/download/${BOOST_STRING}/${BOOST_ARCHIVE}"
+  cd "${OPT_PREFIX}/boost"
+  echo "Extracting boost $BOOST_VERSION archive..."
   tar xzf "${BOOST_ARCHIVE}"
-  cd "${BOOST_STRING}"
+  cd "${OPT_PREFIX}/boost/${BOOST_STRING}"
   echo "Processing boost $BOOST_VERSION bootstrap..."
   ./bootstrap.sh --prefix="${BOOST_ROOT}"
-
   echo "Compiling boost..."
   ./b2 \
     -j"$(nproc)" threading=multi variant=release link=static install
