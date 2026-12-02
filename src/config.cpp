@@ -24,8 +24,8 @@ bool parse_flag(std::string_view key, std::string_view raw) {
     return false;
   }
   throw std::runtime_error("[" + std::string(kUiSection) + "] " +
-                           std::string(key) +
-                           " must be true or false, not '" + value + "'");
+                           std::string(key) + " must be true or false, not '" +
+                           value + "'");
 }
 
 } // namespace
