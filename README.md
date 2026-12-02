@@ -24,7 +24,9 @@ Methuselah is a command-line project focused on credential handling across Git, 
 
 - **Git** — Credential helper integration.
 - **GPG** — Support for GPG-related credential workflows.
-- **SSH** — Support for SSH-related authentication workflows.
+- **SSH** — Support for SSH-related authentication workflows. Unknown host
+  keys require explicit confirmation. Verify the host and fingerprint shown in
+  the confirmation dialog against a trusted source before accepting the key.
 - **AWS CLI** — `credential_process` helper that releases credentials only to
   an untampered AWS CLI v2 owned by root or the dedicated `methuselah` service
   account.

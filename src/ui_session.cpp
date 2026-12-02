@@ -14,10 +14,12 @@
 #include <spdlog/spdlog.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <iostream>
 #include <memory>
+#include <string_view>
 
 namespace methuselah {
 namespace {
@@ -92,6 +94,56 @@ struct PasswordPromptLayout {
   Rectangle continue_button{};
   Rectangle cancel_button{};
 };
+
+struct ConfirmationPromptLayout {
+  Rectangle message{};
+  Rectangle detail{};
+  Rectangle reject_button{};
+  Rectangle accept_button{};
+};
+
+ConfirmationPromptLayout confirmation_prompt_layout(Rectangle window) {
+  constexpr float kPadding = 24.0f;
+  constexpr float kButtonHeight = 36.0f;
+
+  ConfirmationPromptLayout layout;
+  const float button_y = window.y + window.height - kButtonHeight - kPadding;
+  constexpr float kDetailHeight = 120.0f;
+  const float detail_y = button_y - kDetailHeight - 12.0f;
+  const float message_y = window.y + 44.0f;
+  const float text_width = window.width - 2.0f * kPadding;
+  layout.message = {window.x + kPadding, message_y, text_width,
+                    detail_y - message_y - 12.0f};
+  layout.detail = {window.x + kPadding, detail_y, text_width, kDetailHeight};
+
+  const float button_width = (window.width - 3.0f * kPadding) / 2.0f;
+  layout.reject_button = {window.x + kPadding, button_y, button_width,
+                          kButtonHeight};
+  layout.accept_button = {layout.reject_button.x + button_width + kPadding,
+                          button_y, button_width, kButtonHeight};
+  return layout;
+}
+
+float confirmation_text_height(std::string_view text, float width, Font font,
+                               int size) {
+  const int spacing = GuiGetStyle(DEFAULT, TEXT_SPACING);
+  const int line_height = size + GuiGetStyle(DEFAULT, TEXT_LINE_SPACING);
+  float height = 0.0f;
+  for (;;) {
+    const auto newline = text.find('\n');
+    const std::string line(text.substr(0, newline));
+    const float line_width =
+        MeasureTextEx(font, line.c_str(), size, spacing).x + spacing;
+    // Leave room for words moved to the next row by raygui.
+    height +=
+        line_height *
+        (line_width <= width ? 1.0f : std::ceil(2.0f * line_width / width));
+    if (newline == std::string_view::npos) {
+      return height;
+    }
+    text.remove_prefix(newline + 1);
+  }
+}
 
 PasswordPromptLayout password_prompt_layout(Rectangle window,
                                             const char *message) {
@@ -413,6 +465,90 @@ UiSession::prompt_password(const PromptOptions &options) {
   secure_reserve(out);
   out.assign(password_buf.data());
   return out;
+}
+
+bool UiSession::confirm(const ConfirmationOptions &options) {
+  if (!ready()) {
+    return false;
+  }
+
+  Shader sdfShader = LoadShaderFromMemory(NULL, SHADER_SDF);
+  int result = 0; // 0 = open, 1 = accept, -1 = reject/close
+
+  const Rectangle box{impl_->screen_width / 2.0f - 390.0f,
+                      impl_->screen_height / 2.0f - 250.0f, 780.0f, 500.0f};
+  const ConfirmationPromptLayout layout = confirmation_prompt_layout(box);
+  const float panel_border = GuiGetStyle(DEFAULT, BORDER_WIDTH);
+  const float content_width = layout.message.width - 2.0f * panel_border -
+                              GuiGetStyle(LISTVIEW, SCROLLBAR_WIDTH);
+  const float label_inset =
+      GuiGetStyle(LABEL, TEXT_PADDING) + GuiGetStyle(LABEL, BORDER_WIDTH);
+  const int previous_text_size = GuiGetStyle(DEFAULT, TEXT_SIZE);
+  const int label_text_size = std::max(1, previous_text_size * 5 / 6);
+  const float content_height =
+      confirmation_text_height(options.message,
+                               content_width - 2.0f * label_inset, impl_->font,
+                               label_text_size) +
+      2.0f * label_inset;
+  Vector2 scroll{0.0f, panel_border};
+
+  SetWindowFocused();
+
+  while (!WindowShouldClose() && result == 0 && !SignalGuard::received()) {
+    BeginDrawing();
+    ClearBackground(GetColor(GuiGetStyle(DEFAULT, BACKGROUND_COLOR)));
+
+    BeginShaderMode(sdfShader);
+    if (impl_->settings.project_tag) {
+      DrawTextEx(impl_->font, PROJECT_TAG, {40.0f, 40.0f}, 48.0f, 1.0f,
+                 DARKBLUE);
+    }
+    if (impl_->settings.fps) {
+      DrawFPS(static_cast<int>(impl_->screen_width) - 120, 20);
+    }
+
+    if (GuiWindowBox(box, options.title.c_str()) != 0) {
+      result = -1;
+    }
+
+    const int previous_alignment = GuiGetStyle(LABEL, TEXT_ALIGNMENT);
+    const int previous_vertical = GuiGetStyle(DEFAULT, TEXT_ALIGNMENT_VERTICAL);
+    const int previous_wrap = GuiGetStyle(DEFAULT, TEXT_WRAP_MODE);
+    Rectangle view{};
+    GuiScrollPanel(layout.message, nullptr,
+                   {0, 0, content_width, content_height}, &scroll, &view);
+    GuiSetStyle(LABEL, TEXT_ALIGNMENT, TEXT_ALIGN_LEFT);
+    GuiSetStyle(DEFAULT, TEXT_SIZE, label_text_size);
+    GuiSetStyle(DEFAULT, TEXT_ALIGNMENT_VERTICAL, TEXT_ALIGN_TOP);
+    GuiSetStyle(DEFAULT, TEXT_WRAP_MODE, TEXT_WRAP_WORD);
+    BeginScissorMode(static_cast<int>(view.x), static_cast<int>(view.y),
+                     static_cast<int>(view.width),
+                     static_cast<int>(view.height));
+    GuiLabel(
+        {view.x, layout.message.y + scroll.y, content_width, content_height},
+        options.message.c_str());
+    EndScissorMode();
+    GuiLabel(layout.detail, options.detail.c_str());
+    GuiSetStyle(DEFAULT, TEXT_WRAP_MODE, previous_wrap);
+    GuiSetStyle(DEFAULT, TEXT_ALIGNMENT_VERTICAL, previous_vertical);
+    GuiSetStyle(DEFAULT, TEXT_SIZE, previous_text_size);
+    GuiSetStyle(LABEL, TEXT_ALIGNMENT, previous_alignment);
+
+    if (result == 0) {
+      if (GuiButton(layout.reject_button, "Reject") != 0) {
+        result = -1;
+      }
+      if (result == 0 && GuiButton(layout.accept_button, "Trust host") != 0) {
+        result = 1;
+      }
+    }
+
+    EndShaderMode();
+    EndDrawing();
+  }
+
+  UnloadShader(sdfShader);
+  return result == 1;
 }
 
 } // namespace methuselah

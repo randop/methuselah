@@ -15,6 +15,12 @@ struct PromptOptions {
   int timeout_seconds = 0;
 };
 
+struct ConfirmationOptions {
+  std::string title;
+  std::string message;
+  std::string detail;
+};
+
 class UiSession {
 public:
   // `settings` picks the optional decorations; with none given, the dialog
@@ -34,6 +40,7 @@ public:
   [[nodiscard]] bool ready() const noexcept;
   [[nodiscard]] std::optional<SecureString>
   prompt_password(const PromptOptions &options);
+  [[nodiscard]] bool confirm(const ConfirmationOptions &options);
 
 private:
   struct Impl;

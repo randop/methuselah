@@ -5,6 +5,28 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.4] - 2026-12-02
+
+### Fixed
+- The SSH host-key confirmation dialog shows the host and fingerprint from
+  OpenSSH's prompt, with wrapping and scrolling for longer prompts.
+
+### Added
+- `UiSession::confirm()` and an SSH host-key verification dialog with
+  **Reject** and **Trust host** actions. The dialog advises users to verify
+  the host and its SHA256 fingerprint from SSH's output using a trusted
+  source.
+
+### Security
+- SSH askpass no longer automatically accepts unknown host keys. Only the
+  explicit **Trust host** action sends `yes` to SSH; rejecting, closing the
+  dialog, or failing to initialize the UI does not accept the host.
+
+### Changed
+- The SSH askpass wrapper forwards OpenSSH's prompt arguments unchanged.
+  The SSH macro distinguishes host-key confirmation prompts from passphrase
+  prompts and opens the corresponding in-app dialog.
+
 ## [0.9.3] - 2026-12-02
 
 ### Added
