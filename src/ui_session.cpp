@@ -306,7 +306,9 @@ UiSession::prompt_password(const PromptOptions &options) {
 
   SecureArray<256> password_buf;
   bool reveal_password = false;
-  bool edit_mode = false;
+  // GuiTextBox only takes keystrokes while edit mode is on. Start there so
+  // the passphrase field has the caret as soon as the dialog opens.
+  bool edit_mode = true;
   int result = 0; // 0 = open, 1 = OK, -1 = Cancel/timeout/window close
   const double start = GetTime();
 
@@ -314,6 +316,10 @@ UiSession::prompt_password(const PromptOptions &options) {
                       impl_->screen_height / 2 - 125, 600, 250};
   const PasswordPromptLayout layout =
       password_prompt_layout(box, options.message.c_str());
+
+  // The undecorated window can open behind the caller. Pull it forward so
+  // those first keystrokes reach the focused passphrase field.
+  SetWindowFocused();
 
   while (!WindowShouldClose() && result == 0 && !SignalGuard::received()) {
     if (options.timeout_seconds > 0 &&
