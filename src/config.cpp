@@ -28,11 +28,14 @@ bool parse_flag(std::string_view key, std::string_view raw) {
                            value + "'");
 }
 
-// Reads the dialog color scheme. Only the two named schemes are accepted:
+// Reads the dialog color scheme. Only the three named schemes are accepted:
 // silently falling back would hide a typo and show a theme the user did not
 // ask for.
 Theme parse_theme(std::string_view raw) {
   const std::string value = strutil::ascii_lower(strutil::trim(raw));
+  if (value == "auto") {
+    return Theme::automatic;
+  }
   if (value == "light") {
     return Theme::light;
   }
@@ -40,8 +43,8 @@ Theme parse_theme(std::string_view raw) {
     return Theme::dark;
   }
   throw std::runtime_error("[" + std::string(kUiSection) +
-                           "] theme must be light or dark, not '" + value +
-                           "'");
+                           "] theme must be auto, light or dark, not '" +
+                           value + "'");
 }
 
 } // namespace

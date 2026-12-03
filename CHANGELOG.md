@@ -5,6 +5,23 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.9] - 2026-12-02
+
+### Added
+- `theme=auto` follows the Linux desktop's light or dark preference. The
+  detector reads GTK, GNOME/Cinnamon/MATE, KDE, and XFCE settings, and falls
+  back to the light dialog when no preference is found.
+
+### Changed
+- The `theme` option now defaults to `auto`, so the dialog matches the
+  desktop unless `theme=light` or `theme=dark` overrides it.
+
+### Fixed
+- Automatic theme detection respects KDE's system configuration defaults and
+  applies the user's overrides first.
+- A desktop settings helper that closes stdout before exiting can no longer
+  stall the dialog.
+
 ## [0.9.8] - 2026-12-02
 
 ### Added

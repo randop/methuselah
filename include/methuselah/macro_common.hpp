@@ -20,9 +20,9 @@ inline constexpr char kConfigFile[] = "$HOME/.config/methuselah.conf";
 load_config(const std::filesystem::path &config_path);
 
 // The `[ui]` settings of the user's configuration. A missing or unreadable
-// file, or a bad value, only means the defaults (decorations off, light
-// theme): the dialog's decorations must never keep a passphrase prompt from
-// opening.
+// file, or a bad value, only means the defaults (decorations off, theme
+// follows the desktop): the dialog's decorations must never keep a passphrase
+// prompt from opening.
 [[nodiscard]] UiSettings load_ui_settings();
 
 // The interactive flows leave their prompt loop on SIGINT/SIGTERM; note it.

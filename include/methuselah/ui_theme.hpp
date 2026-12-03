@@ -6,7 +6,8 @@
 
 namespace methuselah {
 
-// Replaces raygui's colors with the palette for `theme`. Call this before
+// Replaces raygui's colors with the palette for `theme`, which must already
+// be resolved with resolve_theme() to light or dark. Call this before
 // GuiSetFont(): the first raygui style call loads its default style, which
 // would otherwise replace a font that was set first. Text metrics are left
 // untouched so the dialog keeps its size and alignment.

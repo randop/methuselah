@@ -125,6 +125,8 @@ config_h = configure_file(
     configuration: conf,
 )
 
+threads_dep = dependency('threads')
+
 # Core: the credential-helper logic that needs neither raylib nor GPG. It is
 # one static library so the executable and every unit test share a single
 # source list instead of repeating it.
@@ -136,6 +138,7 @@ core_sources = files(
     'src/cli_signer.cpp',
     'src/cli_verifier.cpp',
     'src/config.cpp',
+    'src/desktop_theme.cpp',
     'src/docker_cli_verifier.cpp',
     'src/docker_credentials.cpp',
     'src/docker_signers.cpp',
@@ -149,7 +152,7 @@ core_sources = files(
 core_lib = static_library(
     'methuselah-core',
     core_sources,
-    dependencies: [boost_dep, spdlog_dep, sodium_dep],
+    dependencies: [boost_dep, spdlog_dep, sodium_dep, threads_dep],
     include_directories: include_directories('include'),
     cpp_args: ['-Wall', '-Wextra'],
 )
@@ -157,7 +160,7 @@ core_lib = static_library(
 core_dep = declare_dependency(
     link_with: core_lib,
     include_directories: include_directories('include'),
-    dependencies: [boost_dep, spdlog_dep, sodium_dep],
+    dependencies: [boost_dep, spdlog_dep, sodium_dep, threads_dep],
 )
 
 sources = files(
@@ -221,6 +224,16 @@ unit_tests = executable(
     install: false,
 )
 test('aws credential helper', unit_tests)
+
+theme_unit_tests = executable(
+    'methuselah-theme-unit-tests',
+    files('tests/unit/theme_test.cpp'),
+    dependencies: [core_dep],
+    cpp_args: ['-Wall', '-Wextra'],
+    build_by_default: false,
+    install: false,
+)
+test('desktop theme detection', theme_unit_tests)
 
 docker_unit_tests = executable(
     'methuselah-docker-unit-tests',

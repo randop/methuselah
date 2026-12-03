@@ -2,6 +2,7 @@
 
 #include "config.h"
 #include "hack_font.h"
+#include "methuselah/desktop_theme.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
 #include "methuselah/ui_theme.hpp"
@@ -281,6 +282,11 @@ struct UiSession::Impl {
 
 UiSession::UiSession(UiSettings settings) : impl_(std::make_unique<Impl>()) {
   impl_->settings = settings;
+  // Resolve the theme before the window exists: asking the desktop can take a
+  // moment, and the dialog must not flash unthemed while it answers.
+  const Theme theme = resolve_theme(impl_->settings.theme);
+  SPDLOG_TRACE("ui theme: {}", theme_text(theme));
+
   SetConfigFlags(FLAG_WINDOW_UNDECORATED | FLAG_VSYNC_HINT | FLAG_MSAA_4X_HINT |
                  FLAG_WINDOW_HIGHDPI);
   InitWindow(800, 600, PROJECT_NAME);
@@ -320,8 +326,8 @@ UiSession::UiSession(UiSettings settings) : impl_(std::make_unique<Impl>()) {
 
   // The first raygui style call loads its default style, which would replace
   // a font set before it; apply the theme first so the dialog font survives.
-  apply_theme(impl_->settings.theme);
-  impl_->accent = theme_accent(impl_->settings.theme);
+  apply_theme(theme);
+  impl_->accent = theme_accent(theme);
 
   GuiSetFont(impl_->font);
   GuiSetStyle(DEFAULT, TEXT_SIZE, (int)(24 * uiScale));
