@@ -5,6 +5,15 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.10] - 2026-12-06
+
+### Added
+- `methuselah doctor` checks the environment, configuration, credential-file
+  permissions, GnuPG setup, graphical display, trusted CLI installations,
+  pins, signer policies, and the Yama ptrace restriction. It is read-only,
+  colors findings on an interactive terminal unless `NO_COLOR` is set, and
+  exits non-zero when it finds an error.
+
 ## [0.9.9] - 2026-12-02
 
 ### Added

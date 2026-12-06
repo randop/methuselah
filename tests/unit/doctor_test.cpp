@@ -1,0 +1,442 @@
+// Unit tests for the doctor diagnostics: configuration parsing, the rules
+// applied to encrypted credential files, and the usage classification the
+// environment checks rely on.
+//
+// Run with: meson test -C .build
+
+#include "methuselah/doctor.hpp"
+
+#include <algorithm>
+#include <cstdio>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
+#include <sstream>
+#include <string>
+#include <string_view>
+#include <system_error>
+#include <vector>
+
+#include <unistd.h>
+
+using namespace methuselah;
+
+namespace {
+
+int g_failures = 0;
+int g_checks = 0;
+
+#define CHECK(cond)                                                            \
+  do {                                                                         \
+    ++g_checks;                                                                \
+    if (!(cond)) {                                                             \
+      ++g_failures;                                                            \
+      std::fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #cond);     \
+    }                                                                          \
+  } while (0)
+
+namespace fs = std::filesystem;
+
+class TestDirectory {
+public:
+  TestDirectory() {
+    char pattern[] = "/tmp/methuselah-doctor.XXXXXX";
+    if (::mkdtemp(pattern) != nullptr) {
+      path = pattern;
+    }
+    CHECK(!path.empty());
+  }
+
+  TestDirectory(const TestDirectory &) = delete;
+  TestDirectory &operator=(const TestDirectory &) = delete;
+
+  ~TestDirectory() {
+    if (!path.empty()) {
+      std::error_code ec;
+      std::filesystem::remove_all(path, ec);
+      CHECK(!ec);
+    }
+  }
+
+  std::filesystem::path path;
+};
+
+void write_file(const fs::path &path, std::string_view text,
+                fs::perms permissions = fs::perms::owner_read |
+                                        fs::perms::owner_write) {
+  CHECK(std::ofstream(path, std::ios::trunc) << text);
+  std::error_code ec;
+  fs::permissions(path, permissions, fs::perm_options::replace, ec);
+  CHECK(!ec);
+}
+
+bool has_level(const std::vector<DoctorFinding> &findings, DoctorLevel level) {
+  return std::any_of(
+      findings.begin(), findings.end(),
+      [level](const auto &finding) { return finding.level == level; });
+}
+
+bool has_message(const std::vector<DoctorFinding> &findings, DoctorLevel level,
+                 std::string_view text) {
+  return std::any_of(findings.begin(), findings.end(),
+                     [level, text](const auto &finding) {
+                       return finding.level == level &&
+                              finding.message.find(text) != std::string::npos;
+                     });
+}
+
+DoctorOptions options_for(const TestDirectory &dir) {
+  return DoctorOptions{dir.path, dir.path / "methuselah.conf", ::getuid()};
+}
+
+void test_credential_file() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path file = dir.path / "credentials.gpg";
+  write_file(file, "ciphertext\n");
+  auto findings = diagnose_credential_file(file, "aws:default", ::getuid());
+  CHECK(findings.size() == 1);
+  CHECK(findings[0].level == DoctorLevel::ok);
+  CHECK(!has_level(findings, DoctorLevel::warning));
+  CHECK(!has_level(findings, DoctorLevel::error));
+
+  const fs::path missing = dir.path / "missing.gpg";
+  findings = diagnose_credential_file(missing, "aws:default", ::getuid());
+  CHECK(has_level(findings, DoctorLevel::error));
+
+  const fs::path link = dir.path / "link.gpg";
+  std::error_code ec;
+  fs::create_symlink(file, link, ec);
+  CHECK(!ec);
+  findings = diagnose_credential_file(link, "aws:default", ::getuid());
+  CHECK(has_level(findings, DoctorLevel::error));
+  CHECK(has_message(findings, DoctorLevel::error, "symlink"));
+
+  // Git resolves the path before opening it, so the same link is acceptable.
+  findings = diagnose_credential_file(link, "git.example", ::getuid(), false);
+  CHECK(findings.size() == 1);
+  CHECK(findings[0].level == DoctorLevel::ok);
+
+  const fs::path dangling = dir.path / "dangling.gpg";
+  fs::create_symlink(missing, dangling, ec);
+  CHECK(!ec);
+  findings =
+      diagnose_credential_file(dangling, "git.example", ::getuid(), false);
+  CHECK(has_level(findings, DoctorLevel::error));
+  CHECK(has_message(findings, DoctorLevel::error, "target"));
+
+  const fs::path directory = dir.path / "directory.gpg";
+  CHECK(fs::create_directory(directory));
+  findings = diagnose_credential_file(directory, "aws:default", ::getuid());
+  CHECK(has_level(findings, DoctorLevel::error));
+
+  write_file(file, ""); // empty
+  findings = diagnose_credential_file(file, "aws:default", ::getuid());
+  CHECK(has_level(findings, DoctorLevel::warning));
+  CHECK(!has_level(findings, DoctorLevel::error));
+
+  write_file(file, "ciphertext\n",
+             fs::perms::owner_read | fs::perms::owner_write |
+                 fs::perms::group_write | fs::perms::group_read);
+  findings = diagnose_credential_file(file, "aws:default", ::getuid());
+  CHECK(has_level(findings, DoctorLevel::error));
+  CHECK(has_message(findings, DoctorLevel::error, "writable"));
+
+  write_file(file, "ciphertext\n");
+  findings = diagnose_credential_file(file, "aws:default", ::getuid());
+  CHECK(findings.size() == 1);
+  CHECK(findings[0].level == DoctorLevel::ok);
+
+  // Root bypasses the read permission bits, so only a normal account can test
+  // this branch.
+  if (::geteuid() != 0) {
+    write_file(file, "ciphertext\n", fs::perms::none);
+    findings = diagnose_credential_file(file, "aws:default", ::getuid());
+    CHECK(has_message(findings, DoctorLevel::error, "not readable"));
+  }
+}
+
+void test_missing_configuration() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(!report.present);
+  CHECK(!report.parsed);
+  CHECK(!report.uses_git);
+  CHECK(!report.uses_aws);
+  CHECK(!report.uses_docker);
+  CHECK(has_level(report.findings, DoctorLevel::warning));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
+}
+
+void test_empty_configuration() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(report.present);
+  CHECK(!report.parsed);
+  CHECK(has_message(report.findings, DoctorLevel::warning, "empty"));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
+}
+
+void test_valid_configuration() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path git_file = dir.path / "github.gpg";
+  const fs::path aws_file = dir.path / "prod.gpg";
+  const fs::path docker_file = dir.path / "ghcr.gpg";
+  write_file(git_file, "git ciphertext\n");
+  write_file(aws_file, "aws ciphertext\n");
+  write_file(docker_file, "docker ciphertext\n");
+
+  write_file(dir.path / "methuselah.conf", "[ui]\n"
+                                           "theme = dark\n"
+                                           "fps = true\n"
+                                           "project_tag = false\n"
+                                           "\n"
+                                           "[github.com]\n"
+                                           "gpgfile = " +
+                                               git_file.string() +
+                                               "\n"
+                                               "\n"
+                                               "[aws:Prod]\n"
+                                               "gpgfile = " +
+                                               aws_file.string() +
+                                               "\n"
+                                               "\n"
+                                               "[docker:ghcr.io]\n"
+                                               "gpgfile = " +
+                                               docker_file.string() + "\n");
+
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(report.present);
+  CHECK(report.parsed);
+  CHECK(report.uses_git);
+  CHECK(report.uses_aws);
+  CHECK(report.uses_docker);
+  CHECK(has_level(report.findings, DoctorLevel::ok));
+  CHECK(!has_level(report.findings, DoctorLevel::warning));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
+}
+
+void test_unknown_key() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path file = dir.path / "credentials.gpg";
+  write_file(file, "ciphertext\n");
+  write_file(dir.path / "methuselah.conf", "[ui]\n"
+                                           "theme = dark\n"
+                                           "tme = dark\n"
+                                           "\n"
+                                           "[github.com]\n"
+                                           "gpgfile = " +
+                                               file.string() +
+                                               "\n"
+                                               "gpgfle = /ignored\n");
+
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(report.parsed);
+  CHECK(has_message(report.findings, DoctorLevel::warning, "tme"));
+  CHECK(has_message(report.findings, DoctorLevel::warning, "gpgfle"));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
+}
+
+void test_missing_gpgfile() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "[aws:default]\nother = value\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(report.parsed);
+  CHECK(report.uses_aws);
+  CHECK(has_message(report.findings, DoctorLevel::error, "has no gpgfile"));
+  CHECK(has_message(report.findings, DoctorLevel::warning, "unknown key"));
+}
+
+void test_bad_theme() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "[ui]\ntheme = system\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(report.present);
+  CHECK(!report.parsed);
+  CHECK(has_level(report.findings, DoctorLevel::error));
+}
+
+void test_duplicate_section() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = /first\n"
+                                           "[git.example]\n"
+                                           "gpgfile = /second\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(report.present);
+  CHECK(!report.parsed);
+  CHECK(has_level(report.findings, DoctorLevel::error));
+}
+
+void test_bad_credential_file() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path target = dir.path / "target.gpg";
+  const fs::path link = dir.path / "link.gpg";
+  write_file(target, "ciphertext\n");
+  std::error_code ec;
+  fs::create_symlink(target, link, ec);
+  CHECK(!ec);
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = " +
+                                               link.string() + "\n");
+  auto report = diagnose_configuration(options_for(dir));
+  CHECK(!has_message(report.findings, DoctorLevel::error, "symlink"));
+
+  write_file(dir.path / "methuselah.conf", "[aws:default]\n"
+                                           "gpgfile = " +
+                                               link.string() + "\n");
+  report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::error, "symlink"));
+
+  // The same path needs both rulings when Git and AWS share it.
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = " +
+                                               link.string() +
+                                               "\n[aws:default]\n"
+                                               "gpgfile = " +
+                                               link.string() + "\n");
+  report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::error, "symlink"));
+
+  write_file(target, "ciphertext\n",
+             fs::perms::owner_read | fs::perms::owner_write |
+                 fs::perms::group_write);
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = " +
+                                               target.string() + "\n");
+  report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::error, "writable"));
+}
+
+void test_obsolete_configuration() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  CHECK(fs::create_directory(dir.path / ".config"));
+  write_file(dir.path / ".config" / "pinentry.methuselah",
+             "[git.example]\ngpgfile=/old\n");
+
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::warning, "obsolete"));
+  CHECK(!report.present); // the new configuration is still missing
+}
+
+void test_unexpanded_variable() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf",
+             "[git.example]\n"
+             "gpgfile = $XDG_DATA_HOME/credentials.gpg\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::warning,
+                    "unexpanded variable"));
+}
+
+void test_relative_gpgfile() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = credentials.gpg\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::warning, "relative path"));
+}
+
+void test_report_colors() {
+  std::ostringstream plain;
+  (void)run_doctor(plain, DoctorColorMode::never);
+  CHECK(plain.str().find("The doctor will see you now...") !=
+        std::string::npos);
+  CHECK(plain.str().find("\x1b[") == std::string::npos);
+
+  // A non-standard stream is never a terminal, so automatic stays plain.
+  std::ostringstream automatic;
+  (void)run_doctor(automatic);
+  CHECK(automatic.str().find("\x1b[") == std::string::npos);
+
+  std::ostringstream colored;
+  (void)run_doctor(colored, DoctorColorMode::always);
+  CHECK(colored.str().find("\x1b[1;34m") != std::string::npos);
+  CHECK(colored.str().find("\x1b[0m") != std::string::npos);
+}
+
+void test_invalid_aws_profile() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path file = dir.path / "credentials.gpg";
+  write_file(file, "ciphertext\n");
+  write_file(dir.path / "methuselah.conf", "[aws:bad/name]\n"
+                                           "gpgfile = " +
+                                               file.string() + "\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::warning,
+                    "not a valid AWS profile"));
+}
+
+} // namespace
+
+int main() {
+  test_credential_file();
+  test_missing_configuration();
+  test_empty_configuration();
+  test_valid_configuration();
+  test_unknown_key();
+  test_missing_gpgfile();
+  test_bad_theme();
+  test_duplicate_section();
+  test_bad_credential_file();
+  test_obsolete_configuration();
+  test_unexpanded_variable();
+  test_relative_gpgfile();
+  test_report_colors();
+  test_invalid_aws_profile();
+
+  std::printf("%d checks, %d failures\n", g_checks, g_failures);
+  return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
+}

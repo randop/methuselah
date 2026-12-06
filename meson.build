@@ -139,6 +139,7 @@ core_sources = files(
     'src/cli_verifier.cpp',
     'src/config.cpp',
     'src/desktop_theme.cpp',
+    'src/doctor.cpp',
     'src/docker_cli_verifier.cpp',
     'src/docker_credentials.cpp',
     'src/docker_signers.cpp',
@@ -234,6 +235,16 @@ theme_unit_tests = executable(
     install: false,
 )
 test('desktop theme detection', theme_unit_tests)
+
+doctor_unit_tests = executable(
+    'methuselah-doctor-unit-tests',
+    files('tests/unit/doctor_test.cpp'),
+    dependencies: [core_dep],
+    cpp_args: ['-Wall', '-Wextra'],
+    build_by_default: false,
+    install: false,
+)
+test('doctor diagnostics', doctor_unit_tests)
 
 docker_unit_tests = executable(
     'methuselah-docker-unit-tests',

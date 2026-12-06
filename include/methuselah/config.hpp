@@ -4,7 +4,6 @@
 #include <optional>
 #include <string>
 #include <string_view>
-#include <utility>
 #include <vector>
 
 namespace methuselah {
@@ -25,15 +24,27 @@ struct UiSettings {
 
 class Config {
 public:
+  // One host section and the GPG file it names. An empty `gpg_file` means the
+  // section exists but has no `gpgfile` key.
+  struct Entry {
+    std::string section;
+    std::string gpg_file;
+  };
+
   [[nodiscard]] static Config load(const std::filesystem::path &path);
 
   [[nodiscard]] std::optional<std::string>
   gpg_file_for(std::string_view section) const;
 
+  // Every host section, in file order. `[ui]` is not a host and is excluded.
+  [[nodiscard]] const std::vector<Entry> &entries() const noexcept {
+    return entries_;
+  }
+
   [[nodiscard]] const UiSettings &ui() const noexcept { return ui_; }
 
 private:
-  std::vector<std::pair<std::string, std::string>> entries_;
+  std::vector<Entry> entries_;
   UiSettings ui_;
 };
 

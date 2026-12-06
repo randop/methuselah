@@ -33,6 +33,8 @@ Methuselah is a command-line project focused on credential handling across Git, 
 - **Docker** — Read-only credential helper for the Docker CLI. Credentials
   stay GPG-encrypted and are released only to a verified, root-managed Docker
   CLI.
+- **Doctor** — `methuselah doctor` diagnoses common environment, configuration,
+  GPG, and caller-verification problems without decrypting any credentials.
 
 ## Source code
 Build this release yourself with the [build instructions](BUILD.md).

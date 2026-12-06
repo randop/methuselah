@@ -2,6 +2,7 @@
 
 #include "methuselah/application.hpp"
 
+#include "methuselah/doctor.hpp"
 #include "methuselah/instance_lock.hpp"
 #include "methuselah/logging.hpp"
 #include "methuselah/macro.hpp"
@@ -86,6 +87,12 @@ int Application::run(int argc, char **argv) {
   if (argc >= 2 && std::string_view{argv[1]} == "--version") {
     version();
     return EXIT_SUCCESS;
+  }
+
+  // The doctor is a read-only diagnostic command, not a credential helper. It
+  // must not wait for or replace a running helper's single-instance lock.
+  if (argc >= 2 && std::string_view{argv[1]} == "doctor") {
+    return run_doctor(std::cout);
   }
 
   Logger logger;

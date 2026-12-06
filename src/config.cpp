@@ -68,7 +68,7 @@ Config Config::load(const std::filesystem::path &path) {
       }
       continue;
     }
-    config.entries_.emplace_back(host, subtree.get<std::string>("gpgfile", ""));
+    config.entries_.push_back({host, subtree.get<std::string>("gpgfile", "")});
   }
   return config;
 }
