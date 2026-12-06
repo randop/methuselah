@@ -11,8 +11,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `methuselah doctor` checks the environment, configuration, credential-file
   permissions, GnuPG setup, graphical display, trusted CLI installations,
   pins, signer policies, and the Yama ptrace restriction. It is read-only,
-  colors findings on an interactive terminal unless `NO_COLOR` is set, and
-  exits non-zero when it finds an error.
+  and exits non-zero when it finds an error. On an interactive terminal,
+  automatic color is disabled by non-empty `NO_COLOR` or by `TERM=dumb`
+  (even when `NO_COLOR` is unset). Empty `NO_COLOR` does not disable color.
 
 ## [0.9.9] - 2026-12-02
 

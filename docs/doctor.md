@@ -11,7 +11,10 @@ methuselah doctor
 
 The doctor is read-only and never prompts for or decrypts credentials. It
 reports warnings and errors with an explanation and exits non-zero when it
-finds an error; warnings alone exit successfully.
+finds an error; warnings alone exit successfully. If a pin file is present,
+Doctor checks each trusted installed CLI candidate against it. The runtime
+checks the executable of the actual caller.
 
-On an interactive terminal, findings are colored. Set `NO_COLOR` or
-`TERM=dumb` to disable that, and note that redirected output is always plain.
+On an interactive terminal, findings are colored. Run
+`NO_COLOR=1 methuselah doctor` or set `TERM=dumb` to disable color.
+Redirected output is always plain.

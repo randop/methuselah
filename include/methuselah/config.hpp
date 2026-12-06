@@ -2,6 +2,7 @@
 
 #include <filesystem>
 #include <optional>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,12 @@ struct UiSettings {
   Theme theme = Theme::automatic; // `theme`: dialog color scheme.
 };
 
+// Invalid setting with a diagnostic that excludes the rejected value.
+class ConfigValueError : public std::runtime_error {
+public:
+  using std::runtime_error::runtime_error;
+};
+
 class Config {
 public:
   // One host section and the GPG file it names. An empty `gpg_file` means the
@@ -31,7 +38,16 @@ public:
     std::string gpg_file;
   };
 
+  struct IgnoredKey {
+    std::string section;
+    std::string key;
+  };
+
   [[nodiscard]] static Config load(const std::filesystem::path &path);
+
+  [[nodiscard]] const std::vector<IgnoredKey> &ignored_keys() const noexcept {
+    return ignored_keys_;
+  }
 
   [[nodiscard]] std::optional<std::string>
   gpg_file_for(std::string_view section) const;
@@ -45,6 +61,7 @@ public:
 
 private:
   std::vector<Entry> entries_;
+  std::vector<IgnoredKey> ignored_keys_;
   UiSettings ui_;
 };
 

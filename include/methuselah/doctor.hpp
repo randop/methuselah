@@ -1,5 +1,7 @@
 #pragma once
 
+#include "methuselah/cli_verifier.hpp"
+
 #include <sys/types.h>
 
 #include <filesystem>
@@ -15,7 +17,7 @@ namespace methuselah {
 enum class DoctorLevel { ok, info, warning, error };
 
 // Whether the doctor may emit ANSI colors. `automatic` colors only an
-// interactive stdout, and never when NO_COLOR is set or TERM is "dumb".
+// interactive stdout, and never when NO_COLOR is non-empty or TERM is "dumb".
 enum class DoctorColorMode { automatic, always, never };
 
 // One diagnosis with a one-line summary and an optional explanation, in the
@@ -46,7 +48,7 @@ struct ConfigurationReport {
   bool uses_docker = false;
 };
 
-// Inspects the configuration and every GPG file it names without decrypting
+// Inspects the configuration and its first-match GPG files without decrypting
 // anything. The files are checked with the same rules the credential flows
 // apply: regular, owned by the user, readable, and not writable by group or
 // others.
@@ -61,6 +63,21 @@ diagnose_configuration(const DoctorOptions &options);
 diagnose_credential_file(const std::filesystem::path &path,
                          std::string_view section, uid_t uid,
                          bool reject_symlink = true);
+
+enum class DoctorCli { aws, docker };
+
+struct DoctorCliPolicy {
+  DoctorCli cli;
+  CliVerifier::Options options;
+  std::filesystem::path signer_file;
+};
+
+// Runs Doctor's CLI installation and policy checks with explicit paths and
+// owners, without checking the current machine's other prerequisites.
+[[nodiscard]] int
+run_doctor_cli_checks(std::ostream &out, const std::filesystem::path &waiver,
+                      const std::vector<DoctorCliPolicy> &policies,
+                      const TrustPolicy &trust);
 
 // Runs the environment, configuration, prerequisite, and caller-verification
 // checks and prints a report. Returns EXIT_SUCCESS unless an error was found.

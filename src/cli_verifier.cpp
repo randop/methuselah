@@ -445,6 +445,17 @@ SecurityVerdict CliVerifier::inspect_caller_executable(pid_t pid,
   return SecurityVerdict(std::errc{}, "ok");
 }
 
+std::optional<std::filesystem::path>
+CliVerifier::trusted_installation(const std::filesystem::path &candidate,
+                                  const TrustPolicy &trust,
+                                  std::string_view required_name) {
+  auto trusted = Security::trusted_executable(candidate, trust);
+  if (!trusted || trusted->filename() != required_name) {
+    return std::nullopt;
+  }
+  return trusted;
+}
+
 // The running image must be one of the trusted CLI installations.
 SecurityVerdict
 CliVerifier::match_installation(const TrustPolicy &install_trust,
@@ -454,8 +465,9 @@ CliVerifier::match_installation(const TrustPolicy &install_trust,
   for (const auto &candidate : options_.candidates) {
     SPDLOG_TRACE("checking {} installation candidate: {}", p.trace_name,
                  std::filesystem::path(candidate).string());
-    const auto trusted = Security::trusted_executable(candidate, install_trust);
-    if (!trusted || trusted->filename() != options_.required_name) {
+    const auto trusted =
+        trusted_installation(candidate, install_trust, options_.required_name);
+    if (!trusted) {
       continue;
     }
     any_trusted = true;

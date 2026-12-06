@@ -15,6 +15,7 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include <unistd.h>
@@ -39,9 +40,9 @@ namespace fs = std::filesystem;
 
 class TestDirectory {
 public:
-  TestDirectory() {
-    char pattern[] = "/tmp/methuselah-doctor.XXXXXX";
-    if (::mkdtemp(pattern) != nullptr) {
+  explicit TestDirectory(const fs::path &parent = fs::temp_directory_path()) {
+    std::string pattern = (parent / "methuselah-doctor.XXXXXX").string();
+    if (::mkdtemp(pattern.data()) != nullptr) {
       path = pattern;
     }
     CHECK(!path.empty());
@@ -98,8 +99,7 @@ void test_credential_file() {
   const fs::path file = dir.path / "credentials.gpg";
   write_file(file, "ciphertext\n");
   auto findings = diagnose_credential_file(file, "aws:default", ::getuid());
-  CHECK(findings.size() == 1);
-  CHECK(findings[0].level == DoctorLevel::ok);
+  CHECK(findings.size() == 1 && findings[0].level == DoctorLevel::ok);
   CHECK(!has_level(findings, DoctorLevel::warning));
   CHECK(!has_level(findings, DoctorLevel::error));
 
@@ -117,8 +117,7 @@ void test_credential_file() {
 
   // Git resolves the path before opening it, so the same link is acceptable.
   findings = diagnose_credential_file(link, "git.example", ::getuid(), false);
-  CHECK(findings.size() == 1);
-  CHECK(findings[0].level == DoctorLevel::ok);
+  CHECK(findings.size() == 1 && findings[0].level == DoctorLevel::ok);
 
   const fs::path dangling = dir.path / "dangling.gpg";
   fs::create_symlink(missing, dangling, ec);
@@ -147,8 +146,7 @@ void test_credential_file() {
 
   write_file(file, "ciphertext\n");
   findings = diagnose_credential_file(file, "aws:default", ::getuid());
-  CHECK(findings.size() == 1);
-  CHECK(findings[0].level == DoctorLevel::ok);
+  CHECK(findings.size() == 1 && findings[0].level == DoctorLevel::ok);
 
   // Root bypasses the read permission bits, so only a normal account can test
   // this branch.
@@ -277,11 +275,33 @@ void test_bad_theme() {
     return;
   }
 
-  write_file(dir.path / "methuselah.conf", "[ui]\ntheme = system\n");
-  const auto report = diagnose_configuration(options_for(dir));
-  CHECK(report.present);
-  CHECK(!report.parsed);
-  CHECK(has_level(report.findings, DoctorLevel::error));
+  constexpr std::string_view rejected = "sentinel-rejected-value";
+  const auto options = options_for(dir);
+  for (const auto &[key, accepted] :
+       {std::pair{"theme", "auto, light or dark"},
+        std::pair{"fps", "true, yes, on, 1, false, no, off or 0"}}) {
+    write_file(options.config_path, "[ui]\n" + std::string(key) + " = " +
+                                        std::string(rejected) + "\n");
+    const auto report = diagnose_configuration(options);
+    CHECK(report.present);
+    CHECK(!report.parsed);
+    CHECK(has_message(report.findings, DoctorLevel::error, "cannot be parsed"));
+    CHECK(std::any_of(report.findings.begin(), report.findings.end(),
+                      [&](const auto &finding) {
+                        return finding.level == DoctorLevel::error &&
+                               finding.explanation.find(key) !=
+                                   std::string::npos &&
+                               finding.explanation.find(accepted) !=
+                                   std::string::npos;
+                      }));
+    CHECK(std::none_of(report.findings.begin(), report.findings.end(),
+                       [&](const auto &finding) {
+                         return finding.message.find(rejected) !=
+                                    std::string::npos ||
+                                finding.explanation.find(rejected) !=
+                                    std::string::npos;
+                       }));
+  }
 }
 
 void test_duplicate_section() {
@@ -316,7 +336,8 @@ void test_bad_credential_file() {
                                            "gpgfile = " +
                                                link.string() + "\n");
   auto report = diagnose_configuration(options_for(dir));
-  CHECK(!has_message(report.findings, DoctorLevel::error, "symlink"));
+  CHECK(has_message(report.findings, DoctorLevel::ok, "[git.example] gpgfile"));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
 
   write_file(dir.path / "methuselah.conf", "[aws:default]\n"
                                            "gpgfile = " +
@@ -342,6 +363,31 @@ void test_bad_credential_file() {
                                                target.string() + "\n");
   report = diagnose_configuration(options_for(dir));
   CHECK(has_message(report.findings, DoctorLevel::error, "writable"));
+}
+
+void test_first_host_match() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const auto options = options_for(dir);
+  const auto file = dir.path / "credentials.gpg";
+  write_file(file, "ciphertext\n");
+  write_file(options.config_path,
+             "[Git.Example]\ngpgfile = " + file.string() +
+                 "\n[git.example]\ngpgfile = missing.gpg\n");
+  auto report = diagnose_configuration(options);
+  CHECK(has_message(report.findings, DoctorLevel::ok, "[Git.Example] gpgfile"));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
+
+  write_file(options.config_path,
+             "[Git.Example]\ngpgfile =\n[git.example]\ngpgfile = " +
+                 file.string() + "\n");
+  report = diagnose_configuration(options);
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "[Git.Example] has no gpgfile"));
+  CHECK(!has_message(report.findings, DoctorLevel::ok, "gpgfile"));
 }
 
 void test_obsolete_configuration() {
@@ -419,6 +465,86 @@ void test_invalid_aws_profile() {
                     "not a valid AWS profile"));
 }
 
+void test_caller_policies() {
+  TestDirectory dir(fs::current_path());
+  if (dir.path.empty()) {
+    return;
+  }
+  const TrustPolicy trust{{0, ::getuid()}};
+  const auto waiver = dir.path / "allow-anonymous-exec";
+  const auto pin = dir.path / "cli.sha256";
+  const auto signer = dir.path / "cli-signers";
+  const auto candidate = dir.path / "fixture-cli";
+  if (!Security::trusted_directory(dir.path, trust)) {
+    std::printf(
+        "SKIP doctor caller policies: test path has untrusted ancestors\n");
+    return;
+  }
+
+  CliVerifier::Options options("fixture-cli");
+  const auto loop = dir.path / "loop";
+  fs::create_directory_symlink(loop, loop);
+  options.candidates = {dir.path / "missing" / "fixture-cli",
+                        loop / "fixture-cli", candidate};
+  options.install_owners = trust.owners;
+  options.pin_file = pin;
+  write_file(candidate, "abc", fs::perms::owner_all);
+
+  // Exactly the SHA-256 of the fixture's three bytes, calculated independently.
+  constexpr std::string_view digest =
+      "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+  const auto expect = [&](DoctorCli cli, int status, std::string_view finding) {
+    std::ostringstream out;
+    CHECK(run_doctor_cli_checks(out, waiver, {{cli, options, signer}}, trust) ==
+          status);
+    CHECK(out.str().find(finding) != std::string::npos);
+  };
+  for (const auto cli : {DoctorCli::aws, DoctorCli::docker}) {
+    const std::string name = cli == DoctorCli::aws ? "AWS" : "Docker";
+    const std::string signer_name =
+        cli == DoctorCli::aws ? "default" : "example.com";
+    write_file(pin, std::string(digest) + "  fixture-cli\n");
+    write_file(signer, signer_name + " " + std::string(40, 'a') + "\n");
+    write_file(waiver, "");
+    expect(cli, EXIT_SUCCESS,
+           "OK      the " + name + " CLI pin file lists 1 digest");
+    expect(cli, EXIT_SUCCESS, "matches a pinned digest");
+    expect(cli, EXIT_SUCCESS, "installation location is inaccessible");
+    expect(cli, EXIT_SUCCESS, "installation is trusted: " + candidate.string());
+    expect(cli, EXIT_SUCCESS,
+           "OK      the " + name + " signer policy lists 1 key");
+    expect(cli, EXIT_SUCCESS,
+           "WARNING anonymous executable memory waiver is active");
+
+    write_file(waiver, "", fs::perms::owner_all | fs::perms::group_write);
+    expect(
+        cli, EXIT_SUCCESS,
+        "WARNING anonymous executable memory waiver exists but is not trusted");
+    CHECK(fs::remove(waiver));
+    // A loop in an ancestor produces a status failure even as root.
+    std::ostringstream out;
+    CHECK(run_doctor_cli_checks(out, loop / "policy", {}, trust) ==
+          EXIT_FAILURE);
+    CHECK(
+        out.str().find(
+            "ERROR   cannot inspect the anonymous executable memory waiver") !=
+        std::string::npos);
+    write_file(pin, std::string(64, '0') + "  fixture-cli\n");
+    expect(cli, EXIT_FAILURE,
+           "ERROR   the " + name + " CLI executable " + candidate.string() +
+               " does not match any pinned digest");
+    write_file(pin, "wrong format\n");
+    expect(cli, EXIT_FAILURE,
+           "ERROR   the " + name + " CLI pin file " + pin.string() +
+               " is malformed");
+    write_file(pin, digest);
+    write_file(signer, signer_name + " invalid\n");
+    expect(cli, EXIT_FAILURE,
+           "ERROR   the " + name + " signer policy " + signer.string() +
+               " is malformed");
+  }
+}
+
 } // namespace
 
 int main() {
@@ -431,11 +557,13 @@ int main() {
   test_bad_theme();
   test_duplicate_section();
   test_bad_credential_file();
+  test_first_host_match();
   test_obsolete_configuration();
   test_unexpanded_variable();
   test_relative_gpgfile();
   test_report_colors();
   test_invalid_aws_profile();
+  test_caller_policies();
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);
   return g_failures == 0 ? EXIT_SUCCESS : EXIT_FAILURE;

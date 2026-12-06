@@ -23,9 +23,9 @@ bool parse_flag(std::string_view key, std::string_view raw) {
   if (value == "false" || value == "no" || value == "off" || value == "0") {
     return false;
   }
-  throw std::runtime_error("[" + std::string(kUiSection) + "] " +
-                           std::string(key) + " must be true or false, not '" +
-                           value + "'");
+  throw ConfigValueError("[" + std::string(kUiSection) + "] " +
+                         std::string(key) +
+                         " must be true, yes, on, 1, false, no, off or 0");
 }
 
 // Reads the dialog color scheme. Only the three named schemes are accepted:
@@ -42,9 +42,7 @@ Theme parse_theme(std::string_view raw) {
   if (value == "dark") {
     return Theme::dark;
   }
-  throw std::runtime_error("[" + std::string(kUiSection) +
-                           "] theme must be auto, light or dark, not '" +
-                           value + "'");
+  throw ConfigValueError("[ui] theme must be auto, light or dark");
 }
 
 } // namespace
@@ -56,7 +54,15 @@ Config Config::load(const std::filesystem::path &path) {
   Config config;
   for (const auto &[host, subtree] : pt) {
     // `[ui]` holds settings, not a host, so it never maps to a gpg file.
-    if (strutil::ascii_iequals(host, kUiSection)) {
+    const bool ui = strutil::ascii_iequals(host, kUiSection);
+    for (const auto &item : subtree) {
+      const auto &key = item.first;
+      if (ui ? (key != "fps" && key != "project_tag" && key != "theme")
+             : key != "gpgfile") {
+        config.ignored_keys_.push_back({host, key});
+      }
+    }
+    if (ui) {
       if (const auto fps = subtree.get_optional<std::string>("fps")) {
         config.ui_.fps = parse_flag("fps", *fps);
       }

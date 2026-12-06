@@ -110,6 +110,12 @@ public:
     std::filesystem::path anonymous_exec_waiver_file;
   };
 
+  // Resolve a candidate with the runtime installation trust and name checks.
+  [[nodiscard]] static std::optional<std::filesystem::path>
+  trusted_installation(const std::filesystem::path &candidate,
+                       const TrustPolicy &trust,
+                       std::string_view required_name);
+
   virtual ~CliVerifier() = default;
 
   [[nodiscard]] SecurityVerdict verify(pid_t pid) const;
