@@ -64,8 +64,11 @@ diagnose_credential_file(const std::filesystem::path &path,
                          std::string_view section, uid_t uid,
                          bool reject_symlink = true);
 
+// The CLIs whose callers the helpers verify.
 enum class DoctorCli { aws, docker };
 
+// One CLI with the installation candidates and pin file the helper uses
+// (`options`) and the file that lists its trusted signers.
 struct DoctorCliPolicy {
   DoctorCli cli;
   CliVerifier::Options options;

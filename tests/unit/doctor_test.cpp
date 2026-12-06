@@ -465,6 +465,134 @@ void test_invalid_aws_profile() {
                     "not a valid AWS profile"));
 }
 
+// resolve_path() expands $HOME wherever the next character does not continue a
+// variable name, so these forms are anchored at the home directory and do not
+// depend on the working directory. $HOMEDIR is another variable.
+void test_home_anchored_gpgfile() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "[dot.example]\n"
+                                           "gpgfile = $HOME.bak/x.gpg\n"
+                                           "[braces.example]\n"
+                                           "gpgfile = ${HOME}x.gpg\n"
+                                           "[tilde.example]\n"
+                                           "gpgfile = ~/x.gpg\n"
+                                           "[other.example]\n"
+                                           "gpgfile = $HOMEDIR/x.gpg\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  for (const std::string_view section :
+       {"dot.example", "braces.example", "tilde.example"}) {
+    CHECK(!has_message(report.findings, DoctorLevel::warning,
+                       "[" + std::string(section) + "] gpgfile is a relative"));
+  }
+  CHECK(has_message(report.findings, DoctorLevel::warning,
+                    "[other.example] gpgfile is a relative path"));
+  CHECK(has_message(report.findings, DoctorLevel::warning,
+                    "[other.example] gpgfile contains an unexpanded variable"));
+}
+
+void test_unsupported_tilde() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = ~someone/x.gpg\n");
+  const auto report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::warning,
+                    "unsupported ~user path"));
+  CHECK(!has_message(report.findings, DoctorLevel::warning, "relative path"));
+}
+
+void test_file_ownership() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path file = dir.path / "credentials.gpg";
+  write_file(file, "ciphertext\n");
+  const auto findings =
+      diagnose_credential_file(file, "aws:default", ::getuid() + 1);
+  CHECK(findings.size() == 1);
+  CHECK(has_message(findings, DoctorLevel::error, "not owned by you"));
+
+  write_file(dir.path / "methuselah.conf", "[git.example]\n"
+                                           "gpgfile = " +
+                                               file.string() + "\n");
+  auto options = options_for(dir);
+  options.uid = ::getuid() + 1;
+  const auto report = diagnose_configuration(options);
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "configuration file " + options.config_path.string() +
+                        " is not owned by you"));
+}
+
+void test_configuration_file_rules() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path config = dir.path / "methuselah.conf";
+  write_file(config, "[ui]\nfps = yes\n",
+             fs::perms::owner_read | fs::perms::owner_write |
+                 fs::perms::group_write);
+  auto report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "is writable by group or others"));
+  CHECK(report.parsed); // the problem is reported, but the file is still read
+
+  CHECK(fs::remove(config));
+  CHECK(fs::create_directory(config));
+  report = diagnose_configuration(options_for(dir));
+  CHECK(report.present);
+  CHECK(!report.parsed);
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "is not a regular file"));
+}
+
+// The summary names each count with the right verb and plural, and only an
+// error changes the exit status.
+void test_summary() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const TrustPolicy trust{{0, ::getuid()}};
+  const auto waiver = dir.path / "allow-anonymous-exec";
+
+  std::ostringstream clean;
+  CHECK(run_doctor_cli_checks(clean, waiver, {}, trust) == EXIT_SUCCESS);
+  CHECK(clean.str().find("Everything seems fine, happy credentialing!") !=
+        std::string::npos);
+  CHECK(clean.str().find("There ") == std::string::npos);
+
+  // A waiver that is not trusted (the temporary directory is not) is a
+  // warning, and a warning alone still succeeds.
+  write_file(waiver, "");
+  std::ostringstream one_warning;
+  CHECK(run_doctor_cli_checks(one_warning, waiver, {}, trust) == EXIT_SUCCESS);
+  CHECK(one_warning.str().find("\nThere is 1 warning!\n") != std::string::npos);
+  CHECK(one_warning.str().find("There are") == std::string::npos);
+  CHECK(one_warning.str().find("Everything seems fine") == std::string::npos);
+
+  // No installation to find is an error; an absent pin adds a second warning.
+  const CliVerifier::Options options("fixture-cli");
+  std::ostringstream mixed;
+  CHECK(run_doctor_cli_checks(
+            mixed, waiver,
+            {{DoctorCli::aws, options, dir.path / "missing-signers"}},
+            trust) == EXIT_FAILURE);
+  CHECK(mixed.str().find("\nThere are 2 warnings!\n") != std::string::npos);
+  CHECK(mixed.str().find("\nThere is 1 error!\n") != std::string::npos);
+}
+
 void test_caller_policies() {
   TestDirectory dir(fs::current_path());
   if (dir.path.empty()) {
@@ -563,6 +691,11 @@ int main() {
   test_relative_gpgfile();
   test_report_colors();
   test_invalid_aws_profile();
+  test_home_anchored_gpgfile();
+  test_unsupported_tilde();
+  test_file_ownership();
+  test_configuration_file_rules();
+  test_summary();
   test_caller_policies();
 
   std::printf("%d checks, %d failures\n", g_checks, g_failures);

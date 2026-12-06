@@ -42,7 +42,17 @@ Theme parse_theme(std::string_view raw) {
   if (value == "dark") {
     return Theme::dark;
   }
-  throw ConfigValueError("[ui] theme must be auto, light or dark");
+  throw ConfigValueError("[" + std::string(kUiSection) +
+                         "] theme must be auto, light or dark");
+}
+
+// Whether the loader reads `key` in a section. Anything else is kept as an
+// ignored key so that `methuselah doctor` can point at a likely typo.
+bool is_known_key(bool ui_section, std::string_view key) {
+  if (ui_section) {
+    return key == "fps" || key == "project_tag" || key == "theme";
+  }
+  return key == "gpgfile";
 }
 
 } // namespace
@@ -57,8 +67,7 @@ Config Config::load(const std::filesystem::path &path) {
     const bool ui = strutil::ascii_iequals(host, kUiSection);
     for (const auto &item : subtree) {
       const auto &key = item.first;
-      if (ui ? (key != "fps" && key != "project_tag" && key != "theme")
-             : key != "gpgfile") {
+      if (!is_known_key(ui, key)) {
         config.ignored_keys_.push_back({host, key});
       }
     }

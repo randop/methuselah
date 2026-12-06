@@ -1,3 +1,5 @@
+# doctor
+
 ## Doctor
 
 Run `methuselah doctor` to check the configuration, credential-file

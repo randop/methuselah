@@ -18,13 +18,11 @@
 #include <cerrno>
 #include <cstddef>
 #include <cstdlib>
-#include <cstring>
 #include <exception>
-#include <fcntl.h>
+#include <filesystem>
 #include <fstream>
 #include <initializer_list>
 #include <iostream>
-#include <iterator>
 #include <optional>
 #include <ostream>
 #include <set>
@@ -34,6 +32,7 @@
 #include <utility>
 #include <vector>
 
+#include <fcntl.h>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -56,42 +55,34 @@ constexpr const char *kAnsiRed = "\x1b[31m";
 constexpr const char *kAnsiCyan = "\x1b[36m";
 constexpr const char *kAnsiBoldBlue = "\x1b[1;34m";
 
-bool starts_with_ci(std::string_view text, std::string_view prefix) {
-  return text.size() >= prefix.size() &&
-         strutil::ascii_iequals(text.substr(0, prefix.size()), prefix);
+// ---------------------------------------------------------------------------
+// System helpers
+// ---------------------------------------------------------------------------
+
+// The text of an errno value. Callers capture errno into a local first:
+// building the message string can allocate, and nothing guarantees that an
+// allocation leaves errno alone.
+std::string errno_message(int error) {
+  return std::generic_category().message(error);
 }
 
-enum class SectionKind { git, aws, docker };
+// The outcome of stat(2) or lstat(2) with errno captured at the call site.
+struct FileStat {
+  struct stat info{};
+  int error = 0; // 0 on success, otherwise the errno of the failed call
 
-SectionKind section_kind(std::string_view section) {
-  if (starts_with_ci(section, "aws:")) {
-    return SectionKind::aws;
-  }
-  if (starts_with_ci(section, "docker:") ||
-      starts_with_ci(section, "docker-ipv6:")) {
-    return SectionKind::docker;
-  }
-  return SectionKind::git;
-}
+  [[nodiscard]] bool ok() const noexcept { return error == 0; }
+  [[nodiscard]] bool missing() const noexcept { return error == ENOENT; }
+};
 
-void add(ConfigurationReport &report, DoctorLevel level, std::string message,
-         std::string explanation = {}) {
-  report.findings.push_back(
-      DoctorFinding{level, std::move(message), std::move(explanation)});
-}
-
-std::optional<std::string> read_small_file(const fs::path &path,
-                                           std::size_t max_bytes) {
-  std::ifstream input(path, std::ios::binary);
-  if (!input) {
-    return std::nullopt;
+FileStat stat_path(const fs::path &path, bool follow_symlinks = true) {
+  FileStat result;
+  const int status = follow_symlinks ? ::stat(path.c_str(), &result.info)
+                                     : ::lstat(path.c_str(), &result.info);
+  if (status != 0) {
+    result.error = errno;
   }
-  std::string data((std::istreambuf_iterator<char>(input)),
-                   std::istreambuf_iterator<char>());
-  if (data.size() > max_bytes) {
-    return std::nullopt;
-  }
-  return data;
+  return result;
 }
 
 // Only ENOENT means absent. A dangling symlink is present but cannot pass
@@ -99,19 +90,42 @@ std::optional<std::string> read_small_file(const fs::path &path,
 enum class Presence { absent, present, inaccessible };
 
 Presence file_presence(const fs::path &path, std::error_code &ec) {
-  struct stat info{};
   ec.clear();
-  if (::lstat(path.c_str(), &info) != 0) {
-    const int error = errno;
+  const auto fail = [&ec](int error) {
     ec = std::error_code(error, std::generic_category());
-    return error == ENOENT ? Presence::absent : Presence::inaccessible;
-  }
-  if (S_ISLNK(info.st_mode) && ::stat(path.c_str(), &info) != 0 &&
-      errno != ENOENT) {
-    ec = std::error_code(errno, std::generic_category());
     return Presence::inaccessible;
+  };
+  const FileStat link = stat_path(path, false);
+  if (!link.ok()) {
+    return link.missing() ? Presence::absent : fail(link.error);
+  }
+  if (S_ISLNK(link.info.st_mode)) {
+    const FileStat target = stat_path(path);
+    if (!target.ok() && !target.missing()) {
+      return fail(target.error);
+    }
   }
   return Presence::present;
+}
+
+// Reads a file of at most `max_bytes` without ever holding more than one byte
+// beyond that limit. A larger file or a read error yields nothing.
+std::optional<std::string> read_small_file(const fs::path &path,
+                                           std::size_t max_bytes) {
+  std::ifstream input(path, std::ios::binary);
+  if (!input) {
+    return std::nullopt;
+  }
+  std::string data(max_bytes + 1, '\0');
+  input.read(data.data(), static_cast<std::streamsize>(data.size()));
+  if (input.bad()) {
+    return std::nullopt;
+  }
+  data.resize(static_cast<std::size_t>(input.gcount()));
+  if (data.size() > max_bytes) {
+    return std::nullopt;
+  }
+  return data;
 }
 
 std::optional<fs::path> current_executable() {
@@ -138,7 +152,7 @@ bool same_executable(const fs::path &a, const fs::path &b) {
 }
 
 std::optional<fs::path> find_in_path(std::string_view name) {
-  const char *raw = std::getenv("PATH");
+  const auto raw = std::getenv("PATH");
   if (raw == nullptr) {
     return std::nullopt;
   }
@@ -146,9 +160,9 @@ std::optional<fs::path> find_in_path(std::string_view name) {
   for (;;) {
     const std::size_t colon = path.find(':');
     const std::string_view entry = path.substr(0, colon);
-    const fs::path directory =
-        entry.empty() ? fs::path(".") : fs::path(std::string(entry));
-    const fs::path candidate = directory / std::string(name);
+    // An empty PATH entry means the current directory.
+    const fs::path directory = entry.empty() ? fs::path(".") : fs::path(entry);
+    const fs::path candidate = directory / name;
     std::error_code ec;
     if (fs::is_regular_file(candidate, ec) && !ec &&
         ::access(candidate.c_str(), X_OK) == 0) {
@@ -163,47 +177,144 @@ std::optional<fs::path> find_in_path(std::string_view name) {
   return std::nullopt;
 }
 
-bool has_unsupported_tilde(std::string_view path) {
-  return path.starts_with('~') && path.size() > 1 && path[1] != '/';
-}
-
-bool is_home_anchored(std::string_view path) {
-  return path == "~" || path.starts_with("~/") || path == "$HOME" ||
-         path.starts_with("$HOME/") || path == "${HOME}" ||
-         path.starts_with("${HOME}/");
-}
-
-// Whether a config path contains a variable the runtime does not expand.
-bool has_unexpanded_variable(std::string_view path) {
-  for (std::size_t i = 0; i < path.size(); ++i) {
-    if (path[i] == '$') {
-      return true;
-    }
+// The value of an environment variable, or nothing when it is unset. The
+// value may be empty.
+std::optional<std::string_view> env_raw(const char *name) {
+  const char *value = std::getenv(name);
+  if (value == nullptr) {
+    return std::nullopt;
   }
-  return false;
+  return std::string_view(value);
+}
+
+// The value of an environment variable that is set and not empty.
+std::optional<std::string_view> env_nonempty(const char *name) {
+  const auto value = env_raw(name);
+  if (!value || value->empty()) {
+    return std::nullopt;
+  }
+  return value;
 }
 
 bool should_colorize(std::ostream &out, DoctorColorMode mode) {
-  if (mode == DoctorColorMode::never) {
+  switch (mode) {
+  case DoctorColorMode::never:
     return false;
-  }
-  if (mode == DoctorColorMode::always) {
+  case DoctorColorMode::always:
     return true;
+  case DoctorColorMode::automatic:
+    break;
   }
   if (&out != &std::cout || ::isatty(STDOUT_FILENO) == 0) {
     return false;
   }
-  const char *term = std::getenv("TERM");
-  if (term != nullptr && std::strcmp(term, "dumb") == 0) {
+  if (env_raw("TERM") == std::string_view("dumb")) {
     return false;
   }
-  const char *no_color = std::getenv("NO_COLOR");
-  return no_color == nullptr || *no_color == '\0';
+  // https://no-color.org: only a non-empty NO_COLOR disables color.
+  return !env_nonempty("NO_COLOR").has_value();
 }
 
-class Report {
+// "1 digest", "2 digests".
+std::string count_noun(std::size_t count, std::string_view noun) {
+  return std::to_string(count) + ' ' + std::string(noun) +
+         (count == 1 ? "" : "s");
+}
+
+// ---------------------------------------------------------------------------
+// Configuration path classification
+// ---------------------------------------------------------------------------
+
+bool starts_with_ci(std::string_view text, std::string_view prefix) {
+  return text.size() >= prefix.size() &&
+         strutil::ascii_iequals(text.substr(0, prefix.size()), prefix);
+}
+
+// How the credential flows use a section. Anything that is neither an AWS
+// profile nor a Docker registry is a Git host.
+enum class SectionKind { git, aws, docker };
+
+SectionKind section_kind(std::string_view section) {
+  if (starts_with_ci(section, "aws:")) {
+    return SectionKind::aws;
+  }
+  if (starts_with_ci(section, "docker:") ||
+      starts_with_ci(section, "docker-ipv6:")) {
+    return SectionKind::docker;
+  }
+  return SectionKind::git;
+}
+
+bool has_unsupported_tilde(std::string_view path) {
+  return path.starts_with('~') && path.size() > 1 && path[1] != '/';
+}
+
+// Whether `c` continues a shell variable name. This mirrors resolve_path():
+// "$HOMEDIR" is another variable and is not expanded, while "$HOME.bak" is.
+bool continues_variable_name(char c) {
+  return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+         (c >= '0' && c <= '9') || c == '_';
+}
+
+// Whether resolve_path() expands the start of `path` to the account home, so
+// that the path no longer depends on the working directory.
+bool is_home_anchored(std::string_view path) {
+  if (path == "~" || path.starts_with("~/") || path.starts_with("${HOME}")) {
+    return true;
+  }
+  return path.starts_with("$HOME") &&
+         (path.size() == 5 || !continues_variable_name(path[5]));
+}
+
+// Whether a resolved config path still contains a variable the runtime does
+// not expand.
+bool has_unexpanded_variable(std::string_view path) {
+  return path.find('$') != std::string_view::npos;
+}
+
+// ---------------------------------------------------------------------------
+// Report output
+// ---------------------------------------------------------------------------
+
+constexpr std::size_t kLabelWidth = 8; // the longest label plus one space
+constexpr std::string_view kExplanationIndent = "            ";
+
+constexpr std::string_view label(DoctorLevel level) {
+  switch (level) {
+  case DoctorLevel::ok:
+    return "OK";
+  case DoctorLevel::info:
+    return "INFO";
+  case DoctorLevel::warning:
+    return "WARNING";
+  case DoctorLevel::error:
+    return "ERROR";
+  }
+  return "INFO";
+}
+
+// WARNING is the longest label; every label must leave room for a space.
+static_assert(label(DoctorLevel::warning).size() < kLabelWidth);
+
+constexpr const char *color_code(DoctorLevel level) {
+  switch (level) {
+  case DoctorLevel::ok:
+    return kAnsiGreen;
+  case DoctorLevel::info:
+    return kAnsiCyan;
+  case DoctorLevel::warning:
+    return kAnsiYellow;
+  case DoctorLevel::error:
+    return kAnsiRed;
+  }
+  return "";
+}
+
+// Prints findings as they are reported and keeps the counts that decide the
+// summary and the exit status.
+class ReportWriter {
 public:
-  Report(std::ostream &out, bool color) : out_(out), color_(color) {}
+  ReportWriter(std::ostream &out, bool color) : out_(out), color_(color) {}
 
   void header() { out_ << "The doctor will see you now...\n"; }
 
@@ -212,47 +323,27 @@ public:
       out_ << '\n';
     }
     started_ = true;
-    if (color_) {
-      out_ << kAnsiBoldBlue;
-    }
-    out_ << "Checking " << title << "...";
-    if (color_) {
-      out_ << kAnsiReset;
-    }
+    std::string heading = "Checking ";
+    heading += title;
+    heading += "...";
+    paint(kAnsiBoldBlue, heading);
     out_ << '\n';
   }
 
   void add(const DoctorFinding &finding) {
-    switch (finding.level) {
-    case DoctorLevel::ok:
-      ++ok_;
-      break;
-    case DoctorLevel::info:
-      ++info_;
-      break;
-    case DoctorLevel::warning:
+    if (finding.level == DoctorLevel::warning) {
       ++warnings_;
-      break;
-    case DoctorLevel::error:
+    } else if (finding.level == DoctorLevel::error) {
       ++errors_;
-      break;
     }
     const std::string_view name = label(finding.level);
     out_ << "  ";
-    if (color_) {
-      out_ << color_code(finding.level);
-    }
-    out_ << name;
-    if (color_) {
-      out_ << kAnsiReset;
-    }
-    out_ << std::string(8 - name.size(), ' ') << finding.message << '\n';
-    if (finding.explanation.empty()) {
-      return;
-    }
+    paint(color_code(finding.level), name);
+    out_ << std::string(kLabelWidth - name.size(), ' ') << finding.message
+         << '\n';
     std::string_view text = finding.explanation;
     while (!text.empty()) {
-      out_ << "            " << strutil::next_line(text) << '\n';
+      out_ << kExplanationIndent << strutil::next_line(text) << '\n';
     }
   }
 
@@ -262,97 +353,57 @@ public:
     }
   }
 
-  void add(DoctorLevel level, std::string message,
-           std::string explanation = {}) {
-    add(DoctorFinding{level, std::move(message), std::move(explanation)});
+  void ok(std::string message) {
+    add({DoctorLevel::ok, std::move(message), {}});
   }
 
-  void ok(std::string message) { add(DoctorLevel::ok, std::move(message)); }
-
   void info(std::string message, std::string explanation = {}) {
-    add(DoctorLevel::info, std::move(message), std::move(explanation));
+    add({DoctorLevel::info, std::move(message), std::move(explanation)});
   }
 
   void warning(std::string message, std::string explanation = {}) {
-    add(DoctorLevel::warning, std::move(message), std::move(explanation));
+    add({DoctorLevel::warning, std::move(message), std::move(explanation)});
   }
 
   void error(std::string message, std::string explanation = {}) {
-    add(DoctorLevel::error, std::move(message), std::move(explanation));
+    add({DoctorLevel::error, std::move(message), std::move(explanation)});
   }
 
+  // Prints the summary and returns the exit status: only errors fail.
   [[nodiscard]] int finish() {
     out_ << '\n';
     if (warnings_ == 0 && errors_ == 0) {
-      if (color_) {
-        out_ << kAnsiGreen;
-      }
-      out_ << "Everything seems fine, happy credentialing!";
-      if (color_) {
-        out_ << kAnsiReset;
-      }
+      paint(kAnsiGreen, "Everything seems fine, happy credentialing!");
       out_ << '\n';
-    } else {
-      if (warnings_ > 0) {
-        if (color_) {
-          out_ << kAnsiYellow;
-        }
-        out_ << "There " << (warnings_ == 1 ? "is " : "are ") << warnings_
-             << (warnings_ == 1 ? " warning" : " warnings") << "!";
-        if (color_) {
-          out_ << kAnsiReset;
-        }
-        out_ << '\n';
-      }
-      if (errors_ > 0) {
-        if (color_) {
-          out_ << kAnsiRed;
-        }
-        out_ << "There " << (errors_ == 1 ? "is " : "are ") << errors_
-             << (errors_ == 1 ? " error" : " errors") << "!";
-        if (color_) {
-          out_ << kAnsiReset;
-        }
-        out_ << '\n';
-      }
     }
+    summarize(warnings_, "warning", kAnsiYellow);
+    summarize(errors_, "error", kAnsiRed);
     return errors_ == 0 ? EXIT_SUCCESS : EXIT_FAILURE;
   }
 
 private:
-  static const char *color_code(DoctorLevel level) {
-    switch (level) {
-    case DoctorLevel::ok:
-      return kAnsiGreen;
-    case DoctorLevel::info:
-      return kAnsiCyan;
-    case DoctorLevel::warning:
-      return kAnsiYellow;
-    case DoctorLevel::error:
-      return kAnsiRed;
+  void paint(const char *code, std::string_view text) {
+    if (color_) {
+      out_ << code << text << kAnsiReset;
+    } else {
+      out_ << text;
     }
-    return "";
   }
 
-  static const char *label(DoctorLevel level) {
-    switch (level) {
-    case DoctorLevel::ok:
-      return "OK";
-    case DoctorLevel::info:
-      return "INFO";
-    case DoctorLevel::warning:
-      return "WARNING";
-    case DoctorLevel::error:
-      return "ERROR";
+  void summarize(int count, std::string_view noun, const char *code) {
+    if (count == 0) {
+      return;
     }
-    return "INFO";
+    std::string line = count == 1 ? "There is " : "There are ";
+    line += count_noun(static_cast<std::size_t>(count), noun);
+    line += '!';
+    paint(code, line);
+    out_ << '\n';
   }
 
   std::ostream &out_;
   bool color_ = false;
   bool started_ = false;
-  int ok_ = 0;
-  int info_ = 0;
   int warnings_ = 0;
   int errors_ = 0;
 };
@@ -378,59 +429,60 @@ const char *status_text(TrustedFileContent::Status status) {
   return "unknown error";
 }
 
-void check_home(Report &report, const DoctorOptions &options) {
-  struct stat info{};
-  if (::stat(options.home.c_str(), &info) != 0) {
-    report.error("cannot inspect the home directory " + options.home.string(),
-                 std::strerror(errno));
+// ---------------------------------------------------------------------------
+// Environment checks
+// ---------------------------------------------------------------------------
+
+void check_home_directory(ReportWriter &report, const DoctorOptions &options) {
+  const std::string home = options.home.string();
+  const FileStat status = stat_path(options.home);
+  if (!status.ok()) {
+    report.error("cannot inspect the home directory " + home,
+                 errno_message(status.error));
     return;
   }
+  const struct stat &info = status.info;
   if (!S_ISDIR(info.st_mode)) {
-    report.error("the home directory " + options.home.string() +
-                 " is not a directory");
-    return;
-  }
-  if (info.st_uid != options.uid) {
-    report.warning("the home directory " + options.home.string() +
-                   " is not owned by you");
+    report.error("the home directory " + home + " is not a directory");
+  } else if (info.st_uid != options.uid) {
+    report.warning("the home directory " + home + " is not owned by you");
   } else if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    report.warning("the home directory " + options.home.string() +
+    report.warning("the home directory " + home +
                        " is writable by group or others",
                    "Another account could replace the configuration or "
                    "credential files. Remove group and other write "
                    "permission.");
   } else if (::access(options.home.c_str(), W_OK | X_OK) != 0) {
-    report.warning("the home directory " + options.home.string() +
-                   " is not writable");
+    report.warning("the home directory " + home + " is not writable");
   } else {
-    report.ok("home directory " + options.home.string() + " looks usable");
+    report.ok("home directory " + home + " looks usable");
   }
+}
 
-  const char *raw_home = std::getenv("HOME");
-  if (raw_home == nullptr || *raw_home == '\0') {
+void check_home_variable(ReportWriter &report, const DoctorOptions &options) {
+  const auto env_home = env_nonempty("HOME");
+  if (!env_home) {
     report.warning("$HOME is not set",
                    "GnuPG and the CLIs use HOME from the environment, while "
                    "Methuselah finds the configuration through the account "
                    "database. Set HOME to your home directory.");
+  } else if (fs::path(*env_home).lexically_normal() !=
+             options.home.lexically_normal()) {
+    report.warning("$HOME does not match the account home",
+                   "Methuselah expands ~ and $HOME with the passwd entry, "
+                   "but GnuPG and the CLIs use $HOME. Use the same path to "
+                   "avoid reading a different configuration or keyring.");
   } else {
-    const fs::path env_home(raw_home);
-    if (env_home.lexically_normal() != options.home.lexically_normal()) {
-      report.warning("$HOME does not match the account home",
-                     "Methuselah expands ~ and $HOME with the passwd entry, "
-                     "but GnuPG and the CLIs use $HOME. Use the same path to "
-                     "avoid reading a different configuration or keyring.");
-    } else {
-      report.ok("$HOME matches the account home");
-    }
+    report.ok("$HOME matches the account home");
   }
 }
 
-void check_xdg_config(Report &report, const DoctorOptions &options) {
-  const char *raw = std::getenv("XDG_CONFIG_HOME");
-  if (raw == nullptr || *raw == '\0') {
+void check_xdg_config(ReportWriter &report, const DoctorOptions &options) {
+  const auto raw = env_nonempty("XDG_CONFIG_HOME");
+  if (!raw) {
     return;
   }
-  const fs::path xdg(raw);
+  const fs::path xdg(*raw);
   if (xdg.is_relative()) {
     report.warning("XDG_CONFIG_HOME is relative; Methuselah ignores it",
                    "Methuselah always reads ~/.config/methuselah.conf.");
@@ -440,26 +492,53 @@ void check_xdg_config(Report &report, const DoctorOptions &options) {
     return;
   }
   std::error_code ec;
-  if (fs::exists(xdg / "methuselah.conf", ec) && !ec) {
+  if (fs::exists(xdg / "methuselah.conf", ec)) {
     report.warning("found a configuration in XDG_CONFIG_HOME that is ignored",
                    "Methuselah reads only ~/.config/methuselah.conf. Move the "
                    "file there, or leave XDG_CONFIG_HOME unset.");
   }
 }
 
-void check_gnupg_home(Report &report, const DoctorOptions &options) {
-  const char *raw = std::getenv("GNUPGHOME");
-  const bool configured = raw != nullptr && *raw != '\0';
-  if (raw != nullptr && *raw == '\0') {
+// Warns when none of `names` exists in `gnupg`. A name that cannot even be
+// inspected is reported instead, because the keyring may be there.
+void check_keyring(ReportWriter &report, const fs::path &gnupg,
+                   std::string_view kind,
+                   std::initializer_list<std::string_view> names,
+                   std::string_view advice) {
+  std::string inaccessible;
+  for (const std::string_view name : names) {
+    const fs::path path = gnupg / name;
+    std::error_code ec;
+    if (fs::exists(path, ec)) {
+      return;
+    }
+    if (ec && inaccessible.empty()) {
+      inaccessible = path.string() + ": " + ec.message();
+    }
+  }
+  if (!inaccessible.empty()) {
+    report.warning("cannot inspect the GnuPG " + std::string(kind) + " keyring",
+                   inaccessible);
+  } else {
+    report.warning("no GnuPG " + std::string(kind) + " keyring found in " +
+                       gnupg.string(),
+                   std::string(advice));
+  }
+}
+
+void check_gnupg_home(ReportWriter &report, const DoctorOptions &options) {
+  const auto raw = env_raw("GNUPGHOME");
+  const bool configured = raw && !raw->empty();
+  if (raw && raw->empty()) {
     report.warning("GNUPGHOME is set but empty",
                    "GnuPG treats an empty GNUPGHOME specially. Unset it to use "
                    "~/.gnupg, or set it to the absolute path of your keyring.");
   }
 
-  const char *home = std::getenv("HOME");
-  const fs::path default_home =
-      home != nullptr && *home != '\0' ? fs::path(home) : options.home;
-  const fs::path gnupg = configured ? fs::path(raw) : default_home / ".gnupg";
+  const auto env_home = env_nonempty("HOME");
+  const fs::path default_home = env_home ? fs::path(*env_home) : options.home;
+  const fs::path gnupg = configured ? fs::path(*raw) : default_home / ".gnupg";
+  const std::string display = gnupg.string();
   if (configured && gnupg.is_relative()) {
     report.warning("GNUPGHOME is not an absolute path",
                    "GnuPG resolves relative paths from the current directory. "
@@ -467,82 +546,54 @@ void check_gnupg_home(Report &report, const DoctorOptions &options) {
                    "keyring.");
   }
 
-  struct stat info{};
-  if (::stat(gnupg.c_str(), &info) != 0) {
-    if (errno == ENOENT) {
-      report.warning("GnuPG home " + gnupg.string() + " is missing",
+  const FileStat status = stat_path(gnupg);
+  if (!status.ok()) {
+    if (status.missing()) {
+      report.warning("GnuPG home " + display + " is missing",
                      "Decrypting credentials needs a keyring with your private "
                      "key. Import or create the key first.");
     } else {
-      report.error("cannot inspect GnuPG home " + gnupg.string(),
-                   std::strerror(errno));
+      report.error("cannot inspect GnuPG home " + display,
+                   errno_message(status.error));
     }
     return;
   }
-  if (!S_ISDIR(info.st_mode)) {
-    report.error("GnuPG home " + gnupg.string() + " is not a directory");
+  if (!S_ISDIR(status.info.st_mode)) {
+    report.error("GnuPG home " + display + " is not a directory");
     return;
   }
-  if (info.st_uid != options.uid) {
-    report.error("GnuPG home " + gnupg.string() + " is not owned by you");
+  if (status.info.st_uid != options.uid) {
+    report.error("GnuPG home " + display + " is not owned by you");
     return;
   }
-  if ((info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
-    report.warning("GnuPG home " + gnupg.string() +
+  if ((status.info.st_mode & (S_IRWXG | S_IRWXO)) != 0) {
+    report.warning("GnuPG home " + display +
                        " is accessible by group or others",
                    "Set the directory permissions to 0700 (owner only).");
   } else {
-    report.ok("GnuPG home " + gnupg.string() + " is private");
+    report.ok("GnuPG home " + display + " is private");
   }
 
-  const auto check_keyring = [&](std::string_view kind,
-                                 std::initializer_list<const char *> paths,
-                                 const char *advice) {
-    std::string inaccessible;
-    for (const char *name : paths) {
-      const fs::path path = gnupg / name;
-      std::error_code ec;
-      if (fs::exists(path, ec)) {
-        return;
-      }
-      if (ec && inaccessible.empty()) {
-        inaccessible = path.string() + ": " + ec.message();
-      }
-    }
-    if (!inaccessible.empty()) {
-      report.warning("cannot inspect the GnuPG " + std::string(kind) +
-                         " keyring",
-                     inaccessible);
-    } else {
-      report.warning("no GnuPG " + std::string(kind) + " keyring found in " +
-                         gnupg.string(),
-                     advice);
-    }
-  };
-  check_keyring("public",
+  check_keyring(report, gnupg, "public",
                 {"pubring.kbx", "pubring.gpg", "public-keys.d/pubring.db"},
                 "Import the public key the credentials were encrypted for.");
-  check_keyring("secret", {"private-keys-v1.d", "secring.gpg"},
+  check_keyring(report, gnupg, "secret", {"private-keys-v1.d", "secring.gpg"},
                 "Without your private key the helper cannot decrypt the "
                 "credential files.");
 }
 
-void check_display(Report &report) {
-  const char *display = std::getenv("DISPLAY");
-  const char *wayland = std::getenv("WAYLAND_DISPLAY");
-  const bool have_display = (display != nullptr && *display != '\0') ||
-                            (wayland != nullptr && *wayland != '\0');
-  if (!have_display) {
+void check_display(ReportWriter &report) {
+  if (env_nonempty("DISPLAY") || env_nonempty("WAYLAND_DISPLAY")) {
+    report.ok("a graphical display is available");
+  } else {
     report.warning("no graphical display detected",
                    "The passphrase dialogs use X11/OpenGL. Run the helper from "
                    "a desktop session, or set DISPLAY to the X server (for "
                    "example, ssh -X).");
-  } else {
-    report.ok("a graphical display is available");
   }
 }
 
-void check_self(Report &report) {
+void check_self(ReportWriter &report) {
   const auto self = current_executable();
   if (!self) {
     report.warning("cannot determine the helper executable path",
@@ -562,17 +613,22 @@ void check_self(Report &report) {
   }
 }
 
-void check_environment(Report &report, const DoctorOptions &options) {
+void check_environment(ReportWriter &report, const DoctorOptions &options) {
   report.section("your environment");
   report.info(std::string(PROJECT_NAME) + " " + PROJECT_VERSION);
-  check_home(report, options);
+  check_home_directory(report, options);
+  check_home_variable(report, options);
   check_xdg_config(report, options);
   check_gnupg_home(report, options);
   check_display(report);
   check_self(report);
 }
 
-void check_gpg(Report &report) {
+// ---------------------------------------------------------------------------
+// Prerequisites
+// ---------------------------------------------------------------------------
+
+void check_gpg(ReportWriter &report) {
   std::optional<fs::path> gpg;
   for (const char *candidate : {"/usr/bin/gpg", "/usr/bin/gpg2"}) {
     if (const auto trusted = Security::trusted_executable(candidate)) {
@@ -598,7 +654,7 @@ void check_gpg(Report &report) {
   }
 }
 
-void check_git(Report &report) {
+void check_git(ReportWriter &report) {
   const auto exec_path = GitHelper::execPath();
   if (!exec_path) {
     report.error("no trusted Git executable found in /usr/bin",
@@ -615,7 +671,7 @@ void check_git(Report &report) {
   }
 }
 
-void check_ssh(Report &report) {
+void check_ssh(ReportWriter &report) {
   const auto ssh = SSHhelper::locateBinary("ssh");
   const auto ssh_add = SSHhelper::locateBinary("ssh-add");
   if (ssh && ssh_add) {
@@ -634,6 +690,26 @@ void check_ssh(Report &report) {
   }
 }
 
+// The display names and documentation of one supported CLI. The installation
+// check names the AWS CLI by its major version, while the pin and signer
+// findings use the shorter names.
+struct CliNames {
+  std::string_view installation;
+  std::string_view pin;
+  std::string_view signers;
+  std::string_view docs;
+};
+
+constexpr CliNames names_for(DoctorCli cli) {
+  switch (cli) {
+  case DoctorCli::aws:
+    return {"AWS CLI v2", "AWS CLI", "AWS", "docs/aws.md"};
+  case DoctorCli::docker:
+    return {"Docker CLI", "Docker CLI", "Docker", "docs/docker.md"};
+  }
+  return {};
+}
+
 struct CliInspection {
   std::set<fs::path> trusted;
   std::vector<std::string> rejected;
@@ -642,21 +718,21 @@ struct CliInspection {
 
 CliInspection inspect_cli(const CliVerifier::Options &options) {
   CliInspection inspection;
-  TrustPolicy policy{options.install_owners};
+  const TrustPolicy policy{options.install_owners};
   for (const auto &candidate : options.candidates) {
     std::error_code ec;
-    const auto presence = file_presence(candidate, ec);
-    if (presence == Presence::absent) {
+    switch (file_presence(candidate, ec)) {
+    case Presence::absent:
       continue;
-    }
-    if (presence == Presence::inaccessible) {
+    case Presence::inaccessible:
       inspection.inaccessible.push_back(candidate.string() + ": " +
                                         ec.message());
       continue;
+    case Presence::present:
+      break;
     }
-    const auto trusted = CliVerifier::trusted_installation(
-        candidate, policy, options.required_name);
-    if (trusted) {
+    if (const auto trusted = CliVerifier::trusted_installation(
+            candidate, policy, options.required_name)) {
       inspection.trusted.insert(*trusted);
     } else {
       inspection.rejected.push_back(candidate.string());
@@ -665,35 +741,14 @@ CliInspection inspect_cli(const CliVerifier::Options &options) {
   return inspection;
 }
 
-std::string candidate_list(const CliVerifier::Options &options) {
-  std::string list;
-  for (const auto &candidate : options.candidates) {
-    if (!list.empty()) {
-      list += '\n';
-    }
-    list += "  - " + candidate.string();
-  }
-  return list;
-}
-
-void check_cli(Report &report, std::string_view name,
-               const CliVerifier::Options &options, std::string_view docs) {
-  const CliInspection inspection = inspect_cli(options);
-  for (const auto &inaccessible : inspection.inaccessible) {
-    report.warning(std::string(name) + " installation location is inaccessible",
-                   inaccessible);
-  }
-  if (!inspection.trusted.empty()) {
-    for (const auto &trusted : inspection.trusted) {
-      report.ok(std::string(name) +
-                " installation is trusted: " + trusted.string());
-    }
-    return;
-  }
-
-  std::string explanation;
+// Says why no installation passed. Locations that could not even be inspected
+// are reported on their own, so they add nothing here.
+std::string
+unusable_installation_explanation(const CliInspection &inspection,
+                                  const CliVerifier::Options &options) {
   if (!inspection.rejected.empty()) {
-    explanation = "These locations were found but failed the trust check:\n";
+    std::string explanation =
+        "These locations were found but failed the trust check:\n";
     for (const auto &rejected : inspection.rejected) {
       explanation += "  - " + rejected + "\n";
     }
@@ -701,21 +756,101 @@ void check_cli(Report &report, std::string_view name,
         "The CLI must be owned by root or the methuselah service account, "
         "through paths with the same ownership and no group or other write "
         "access.\n";
-  } else if (inspection.inaccessible.empty()) {
-    explanation = "No supported installation was found. Expected one of:\n" +
-                  candidate_list(options) + "\n";
+    return explanation;
   }
-  report.error(std::string(name) + " installation is not usable",
-               explanation + "See " + std::string(docs) + ".");
+  if (!inspection.inaccessible.empty()) {
+    return {};
+  }
+  std::string explanation =
+      "No supported installation was found. Expected one of:\n";
+  for (const auto &candidate : options.candidates) {
+    explanation += "  - " + candidate.string() + "\n";
+  }
+  return explanation;
 }
 
-void check_pin(Report &report, const CliVerifier::Options &options,
-               std::string_view cli, const TrustPolicy &policy) {
-  const auto &pin = options.pin_file;
+void check_cli(ReportWriter &report, const DoctorCliPolicy &policy) {
+  const CliNames names = names_for(policy.cli);
+  const std::string name(names.installation);
+  const CliInspection inspection = inspect_cli(policy.options);
+  for (const auto &inaccessible : inspection.inaccessible) {
+    report.warning(name + " installation location is inaccessible",
+                   inaccessible);
+  }
+  if (!inspection.trusted.empty()) {
+    for (const auto &trusted : inspection.trusted) {
+      report.ok(name + " installation is trusted: " + trusted.string());
+    }
+    return;
+  }
+  report.error(name + " installation is not usable",
+               unusable_installation_explanation(inspection, policy.options) +
+                   "See " + std::string(names.docs) + ".");
+}
+
+void check_docker_entrypoint(ReportWriter &report) {
+  const auto entry = find_in_path("docker-credential-methuselah");
+  if (!entry) {
+    report.error("docker-credential-methuselah is not in PATH",
+                 "The Docker CLI invokes the helper by that name. Install a "
+                 "symlink or copy of Methuselah as "
+                 "docker-credential-methuselah. See docs/docker.md.");
+    return;
+  }
+  const auto self = current_executable();
+  if (self && same_executable(*entry, *self)) {
+    report.ok("docker-credential-methuselah resolves to this executable");
+  } else {
+    report.warning("docker-credential-methuselah resolves to another "
+                   "executable",
+                   "Found " + entry->string() +
+                       ". The Docker CLI will run that program instead of "
+                       "this Methuselah binary.");
+  }
+}
+
+void check_prerequisites(ReportWriter &report,
+                         const ConfigurationReport &config,
+                         const std::vector<DoctorCliPolicy> &policies) {
+  report.section("for prerequisites");
+  check_gpg(report);
+  if (config.uses_git) {
+    check_git(report);
+  }
+  check_ssh(report);
+  for (const auto &policy : policies) {
+    check_cli(report, policy);
+  }
+  if (config.uses_docker) {
+    check_docker_entrypoint(report);
+  }
+}
+
+// ---------------------------------------------------------------------------
+// Caller verification
+// ---------------------------------------------------------------------------
+
+// The SHA-256 of an installed CLI, hashed through the descriptor that was
+// checked so a path swapped in between cannot change what is measured.
+std::optional<std::string> hash_executable(const fs::path &path) {
+  const UniqueFd fd(
+      ::open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
+  struct stat info{};
+  if (!fd.allocated() || ::fstat(fd.get(), &info) != 0 ||
+      !S_ISREG(info.st_mode)) {
+    return std::nullopt;
+  }
+  return AwsCliVerifier::sha256_hex(fd.get());
+}
+
+void check_pin(ReportWriter &report, const DoctorCliPolicy &policy,
+               const TrustPolicy &trust) {
+  const std::string cli(names_for(policy.cli).pin);
+  const fs::path &pin = policy.options.pin_file;
   const TrustedFileContent content =
-      Security::read_trusted_file(pin, kMaxPolicyBytes, policy);
+      Security::read_trusted_file(pin, kMaxPolicyBytes, trust);
   if (content.status == TrustedFileContent::Status::absent) {
-    report.warning(std::string(cli) + " is not pinned",
+    report.warning(cli + " is not pinned",
                    "The pin is optional but recommended. Without it, an "
                    "account that can replace the CLI can make it request and "
                    "use your credentials. See the setup guide for the pin "
@@ -723,79 +858,82 @@ void check_pin(Report &report, const CliVerifier::Options &options,
     return;
   }
   if (content.status != TrustedFileContent::Status::ok) {
-    report.error("the " + std::string(cli) + " pin file " + pin.string() +
-                     " is unusable",
+    report.error("the " + cli + " pin file " + pin.string() + " is unusable",
                  std::string(status_text(content.status)) + ".");
     return;
   }
 
   const auto pins = AwsCliVerifier::parse_pin_file(content.data);
   if (!pins) {
-    report.error("the " + std::string(cli) + " pin file " + pin.string() +
-                     " is malformed",
+    report.error("the " + cli + " pin file " + pin.string() + " is malformed",
                  "Use sha256sum format: one 64-digit hex digest per line, with "
                  "optional comments.");
     return;
   }
+  report.ok("the " + cli + " pin file lists " +
+            count_noun(pins->size(), "digest"));
 
-  report.ok("the " + std::string(cli) + " pin file lists " +
-            std::to_string(pins->size()) + " digest" +
-            (pins->size() == 1 ? "" : "s"));
   // The runtime can match any trusted installation to the running image.
-  for (const auto &candidate : inspect_cli(options).trusted) {
-    const UniqueFd fd(::open(candidate.c_str(),
-                             O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK));
-    struct stat info{};
-    const auto digest =
-        fd.allocated() && ::fstat(fd.get(), &info) == 0 && S_ISREG(info.st_mode)
-            ? AwsCliVerifier::sha256_hex(fd.get())
-            : std::nullopt;
+  for (const auto &candidate : inspect_cli(policy.options).trusted) {
+    const std::string executable =
+        "the " + cli + " executable " + candidate.string();
+    const auto digest = hash_executable(candidate);
     if (!digest) {
-      report.error("cannot hash the " + std::string(cli) + " executable " +
-                   candidate.string());
+      report.error("cannot hash " + executable);
     } else if (std::find(pins->begin(), pins->end(), *digest) == pins->end()) {
-      report.error("the " + std::string(cli) + " executable " +
-                   candidate.string() + " does not match any pinned digest");
+      report.error(executable + " does not match any pinned digest");
     } else {
-      report.ok("the " + std::string(cli) + " executable " +
-                candidate.string() + " matches a pinned digest");
+      report.ok(executable + " matches a pinned digest");
     }
   }
 }
 
-template <typename Parse>
-void check_signers(Report &report, const fs::path &file, std::string_view cli,
-                   Parse parse, const TrustPolicy &policy) {
+// `Signers` is AwsSigners or DockerSigners: both parse the same file layout
+// into their own entry types.
+template <typename Signers>
+void check_signer_file(ReportWriter &report, const fs::path &file,
+                       std::string_view cli, const TrustPolicy &trust) {
+  const std::string name(cli);
   const TrustedFileContent content =
-      Security::read_trusted_file(file, kMaxPolicyBytes, policy);
+      Security::read_trusted_file(file, kMaxPolicyBytes, trust);
   if (content.status == TrustedFileContent::Status::absent) {
-    report.info(std::string(cli) + " signature policy is absent",
+    report.info(name + " signature policy is absent",
                 "Encrypted files are not required to be signed. Signing is "
                 "optional, but it prevents a replaced file from supplying "
                 "credentials of its author's choosing.");
     return;
   }
   if (content.status != TrustedFileContent::Status::ok) {
-    report.error("the " + std::string(cli) + " signer policy " + file.string() +
+    report.error("the " + name + " signer policy " + file.string() +
                      " is unusable",
                  std::string(status_text(content.status)) + ".");
     return;
   }
 
-  const auto entries = parse(content.data);
+  const auto entries = Signers::parse(content.data);
   if (!entries) {
-    report.error("the " + std::string(cli) + " signer policy " + file.string() +
+    report.error("the " + name + " signer policy " + file.string() +
                      " is malformed",
                  "Each line must be '<name> <40 or 64 hex digit "
                  "fingerprint>'.");
   } else {
-    report.ok("the " + std::string(cli) + " signer policy lists " +
-              std::to_string(entries->size()) + " key" +
-              (entries->size() == 1 ? "" : "s"));
+    report.ok("the " + name + " signer policy lists " +
+              count_noun(entries->size(), "key"));
   }
 }
 
-void check_ptrace(Report &report) {
+void check_signers(ReportWriter &report, const DoctorCliPolicy &policy,
+                   const TrustPolicy &trust) {
+  const std::string_view cli = names_for(policy.cli).signers;
+  if (policy.cli == DoctorCli::aws) {
+    check_signer_file<AwsSigners>(report, policy.signer_file, cli, trust);
+  } else {
+    check_signer_file<DockerSigners>(report, policy.signer_file, cli, trust);
+  }
+}
+
+void check_ptrace(ReportWriter &report) {
+  const std::string waiver(kPtraceWaiver);
   // The runtime accepts a trusted waiver before it looks at ptrace_scope, so a
   // system without Yama can still use the AWS and Docker helpers.
   std::error_code ec;
@@ -806,20 +944,20 @@ void check_ptrace(Report &report) {
   const bool waiver_present = presence == Presence::present;
   if (waiver_present && Security::trusted_file(kPtraceWaiver)) {
     report.warning("the ptrace waiver is active",
-                   "The root-owned /etc/methuselah/allow-weak-ptrace lets the "
-                   "AWS and Docker helpers skip the Yama ptrace_scope 2 check. "
-                   "Any same-user process can then attach to the CLI and "
-                   "defeat the caller checks. Remove the waiver if possible. "
-                   "See docs/ptrace.md.");
+                   "The root-owned " + waiver +
+                       " lets the AWS and Docker helpers skip the Yama "
+                       "ptrace_scope 2 check. Any same-user process can then "
+                       "attach to the CLI and defeat the caller checks. "
+                       "Remove the waiver if possible. See docs/ptrace.md.");
     return;
   }
 
   const auto text = read_small_file(kPtraceScope, 64);
   if (!text) {
-    std::string explanation =
-        "The AWS and Docker helpers require "
-        "/proc/sys/kernel/yama/ptrace_scope to be readable and set to 2 or 3. "
-        "See docs/ptrace.md.";
+    std::string explanation = "The AWS and Docker helpers require " +
+                              std::string(kPtraceScope) +
+                              " to be readable and set to 2 or 3. See "
+                              "docs/ptrace.md.";
     if (waiver_present) {
       explanation +=
           " The waiver exists but is not trusted, so the helper ignores it.";
@@ -843,136 +981,95 @@ void check_ptrace(Report &report) {
     report.error("Yama ptrace_scope is " + std::to_string(*scope) +
                      ", but the AWS and Docker helpers require 2 or 3",
                  "Set kernel.yama.ptrace_scope=2, or install the root-owned "
-                 "waiver /etc/methuselah/allow-weak-ptrace and accept that "
-                 "same-user processes can defeat the caller checks. See "
-                 "docs/ptrace.md.");
+                 "waiver " +
+                     waiver +
+                     " and accept that same-user processes can defeat the "
+                     "caller checks. See docs/ptrace.md.");
     return;
   }
   report.error("Yama ptrace_scope is " + std::to_string(*scope) +
                    " and the ptrace waiver is not trusted",
-               "The AWS and Docker helpers fail closed. Make "
-               "/etc/methuselah/allow-weak-ptrace a root-owned regular file "
-               "that is not writable by group or others, or set "
-               "kernel.yama.ptrace_scope=2.");
+               "The AWS and Docker helpers fail closed. Make " + waiver +
+                   " a root-owned regular file that is not writable by group "
+                   "or others, or set kernel.yama.ptrace_scope=2.");
 }
 
-void check_etc_directory(Report &report) {
+void check_etc_directory(ReportWriter &report) {
+  const std::string directory(kEtcDirectory);
   std::error_code ec;
   switch (file_presence(kEtcDirectory, ec)) {
   case Presence::absent:
     return;
   case Presence::inaccessible:
-    report.error("cannot inspect policy directory " +
-                     std::string(kEtcDirectory),
-                 ec.message());
+    report.error("cannot inspect policy directory " + directory, ec.message());
     return;
   case Presence::present:
     break;
   }
   if (Security::trusted_directory(kEtcDirectory)) {
-    report.ok("policy directory " + std::string(kEtcDirectory) + " is trusted");
+    report.ok("policy directory " + directory + " is trusted");
   } else {
-    report.error("policy directory " + std::string(kEtcDirectory) +
-                     " is not trusted",
-                 "Make /etc/methuselah owned by root and not writable by "
-                 "group or others. Pins and signer policies fail closed when "
-                 "the directory is not trusted.");
+    report.error("policy directory " + directory + " is not trusted",
+                 "Make " + directory +
+                     " owned by root and not writable by group or others. "
+                     "Pins and signer policies fail closed when the "
+                     "directory is not trusted.");
   }
 }
 
-void check_waiver(Report &report, const fs::path &file,
-                  std::string_view description, const TrustPolicy &policy) {
-  std::error_code ec;
+void check_waiver(ReportWriter &report, const fs::path &file,
+                  std::string_view description, const TrustPolicy &trust) {
   if (file.empty()) {
     return;
   }
+  const std::string name(description);
+  std::error_code ec;
   switch (file_presence(file, ec)) {
   case Presence::absent:
     return;
   case Presence::inaccessible:
-    report.error("cannot inspect the " + std::string(description) + " waiver",
+    report.error("cannot inspect the " + name + " waiver",
                  file.string() + ": " + ec.message());
     return;
   case Presence::present:
     break;
   }
-  if (Security::trusted_file(file, policy)) {
-    report.warning(std::string(description) + " waiver is active",
+  if (Security::trusted_file(file, trust)) {
+    report.warning(name + " waiver is active",
                    "The helper accepts the condition this waiver covers. "
                    "Review whether you still need it.");
   } else {
-    report.warning(std::string(description) +
-                       " waiver exists but is not trusted",
+    report.warning(name + " waiver exists but is not trusted",
                    "The helper ignores it. If you meant to allow this "
                    "condition, make the waiver a root-owned regular file that "
                    "is not writable by group or others; otherwise remove it.");
   }
 }
 
-void check_docker_entrypoint(Report &report) {
-  const auto entry = find_in_path("docker-credential-methuselah");
-  if (!entry) {
-    report.error("docker-credential-methuselah is not in PATH",
-                 "The Docker CLI invokes the helper by that name. Install a "
-                 "symlink or copy of Methuselah as "
-                 "docker-credential-methuselah. See docs/docker.md.");
-    return;
-  }
-  const auto self = current_executable();
-  if (self && same_executable(*entry, *self)) {
-    report.ok("docker-credential-methuselah resolves to this executable");
-  } else {
-    report.warning("docker-credential-methuselah resolves to another "
-                   "executable",
-                   "Found " + entry->string() +
-                       ". The Docker CLI will run that program instead of "
-                       "this Methuselah binary.");
-  }
-}
-
-void check_prerequisites(Report &report, const ConfigurationReport &config) {
-  report.section("for prerequisites");
-  check_gpg(report);
-  if (config.uses_git) {
-    check_git(report);
-  }
-  check_ssh(report);
-  if (config.uses_aws) {
-    check_cli(report, "AWS CLI v2", AwsCliVerifier::default_options(),
-              "docs/aws.md");
-  }
-  if (config.uses_docker) {
-    check_cli(report, "Docker CLI", DockerCliVerifier::default_options(),
-              "docs/docker.md");
-    check_docker_entrypoint(report);
-  }
-}
-
-void check_caller_policies(Report &report, const fs::path &waiver,
+void check_caller_policies(ReportWriter &report, const fs::path &waiver,
                            const std::vector<DoctorCliPolicy> &policies,
                            const TrustPolicy &trust) {
   check_waiver(report, waiver, "anonymous executable memory", trust);
   for (const auto &policy : policies) {
-    if (policy.cli == DoctorCli::aws) {
-      check_pin(report, policy.options, "AWS CLI", trust);
-      check_signers(report, policy.signer_file, "AWS", &AwsSigners::parse,
-                    trust);
-    } else {
-      check_pin(report, policy.options, "Docker CLI", trust);
-      check_signers(report, policy.signer_file, "Docker", &DockerSigners::parse,
-                    trust);
-    }
+    check_pin(report, policy, trust);
+    check_signers(report, policy, trust);
   }
 }
 
-void check_caller_verification(Report &report,
-                               const ConfigurationReport &config) {
-  if (!config.uses_aws && !config.uses_docker) {
+void check_caller_verification(ReportWriter &report,
+                               const std::vector<DoctorCliPolicy> &policies) {
+  if (policies.empty()) {
     return;
   }
   report.section("caller verification");
   check_ptrace(report);
   check_etc_directory(report);
+  check_caller_policies(report, kAnonymousExecWaiver, policies, TrustPolicy{});
+}
+
+// The CLIs the configuration uses, with the policy files the helpers read.
+std::vector<DoctorCliPolicy>
+configured_cli_policies(const ConfigurationReport &config) {
   std::vector<DoctorCliPolicy> policies;
   if (config.uses_aws) {
     policies.push_back({DoctorCli::aws, AwsCliVerifier::default_options(),
@@ -982,7 +1079,267 @@ void check_caller_verification(Report &report,
     policies.push_back({DoctorCli::docker, DockerCliVerifier::default_options(),
                         DockerSigners::default_file()});
   }
-  check_caller_policies(report, kAnonymousExecWaiver, policies, TrustPolicy{});
+  return policies;
+}
+
+// ---------------------------------------------------------------------------
+// Configuration diagnosis
+// ---------------------------------------------------------------------------
+
+void add_finding(ConfigurationReport &report, DoctorLevel level,
+                 std::string message, std::string explanation = {}) {
+  report.findings.push_back(
+      DoctorFinding{level, std::move(message), std::move(explanation)});
+}
+
+// One finding about an encrypted credential file, checked the way the runtime
+// opens it. Every path through the checks ends in exactly one finding, with
+// the first problem found taking precedence.
+DoctorFinding credential_file_finding(const fs::path &path,
+                                      std::string_view section, uid_t uid,
+                                      bool reject_symlink) {
+  const std::string prefix =
+      "[" + std::string(section) + "] gpgfile " + path.string();
+  const auto problem = [](std::string message, std::string explanation = {}) {
+    return DoctorFinding{DoctorLevel::error, std::move(message),
+                         std::move(explanation)};
+  };
+
+  FileStat file = stat_path(path, false);
+  if (!file.ok()) {
+    if (file.missing()) {
+      return problem(prefix + " does not exist",
+                     "Create and encrypt the credential file, or correct the "
+                     "path in ~/.config/methuselah.conf.");
+    }
+    return problem("cannot inspect " + prefix, errno_message(file.error));
+  }
+  const bool is_symlink = S_ISLNK(file.info.st_mode);
+  if (is_symlink) {
+    if (reject_symlink) {
+      return problem(prefix + " is a symlink",
+                     "The AWS and Docker helpers open the final path "
+                     "component with O_NOFOLLOW. Point gpgfile at the "
+                     "encrypted file itself instead of a link.");
+    }
+    // Git canonicalizes the path before opening it, so a final symlink is
+    // accepted there. Inspect the target with the same rules.
+    file = stat_path(path);
+    if (!file.ok()) {
+      return problem("cannot inspect the target of " + prefix,
+                     errno_message(file.error));
+    }
+  }
+  const struct stat &info = file.info;
+  if (!S_ISREG(info.st_mode)) {
+    return problem(prefix + " is not a regular file",
+                   "The helper only reads a regular encrypted file.");
+  }
+  if (info.st_uid != uid) {
+    return problem(prefix + " is not owned by you",
+                   "The helper refuses a file owned by another account. "
+                   "Change the owner to your account.");
+  }
+  if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    return problem(prefix + " is writable by group or others",
+                   "Another account could replace the encrypted credentials. "
+                   "Set the file permissions to 0600 (owner read and write "
+                   "only).");
+  }
+  if (::access(path.c_str(), R_OK) != 0) {
+    const int error = errno;
+    return problem(prefix + " is not readable", errno_message(error));
+  }
+  if (info.st_size == 0) {
+    return {DoctorLevel::warning, prefix + " is empty",
+            "There is nothing to decrypt. Encrypt the credential file again."};
+  }
+  return {DoctorLevel::ok,
+          prefix + (is_symlink ? " is a symlink to a readable file"
+                               : " is readable"),
+          {}};
+}
+
+void check_obsolete_configuration(ConfigurationReport &report,
+                                  const fs::path &home) {
+  const fs::path obsolete = home / ".config" / "pinentry.methuselah";
+  std::error_code ec;
+  if (fs::exists(obsolete, ec)) {
+    add_finding(report, DoctorLevel::warning,
+                "found obsolete configuration " + obsolete.string(),
+                "Methuselah reads only ~/.config/methuselah.conf. Move any "
+                "settings from the old pinentry configuration to the new "
+                "file.");
+  }
+}
+
+// Checks the configuration file itself. Returns whether it is worth parsing.
+bool inspect_configuration_file(ConfigurationReport &report,
+                                const DoctorOptions &options) {
+  const std::string name = "configuration file " + options.config_path.string();
+  const FileStat status = stat_path(options.config_path);
+  if (!status.ok()) {
+    if (status.missing()) {
+      add_finding(report, DoctorLevel::warning, name + " is missing",
+                  "The Git, AWS and Docker macros need it. Create "
+                  "~/.config/methuselah.conf with one [host] section per "
+                  "credential file. Methuselah does not read "
+                  "XDG_CONFIG_HOME.");
+    } else {
+      add_finding(report, DoctorLevel::error, "cannot inspect " + name,
+                  errno_message(status.error));
+    }
+    return false;
+  }
+  report.present = true;
+
+  const struct stat &info = status.info;
+  if (!S_ISREG(info.st_mode)) {
+    add_finding(report, DoctorLevel::error, name + " is not a regular file");
+    return false;
+  }
+  if (info.st_uid != options.uid) {
+    add_finding(report, DoctorLevel::error, name + " is not owned by you",
+                "The helper reads configuration as your account. Change the "
+                "owner back to yourself.");
+  }
+  if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    add_finding(report, DoctorLevel::error,
+                name + " is writable by group or others",
+                "Another account could redirect the helper to different "
+                "credential files. Remove group and other write permission.");
+  }
+  if (info.st_size == 0) {
+    add_finding(report, DoctorLevel::warning, name + " is empty",
+                "It has no host sections, so the Git, AWS and Docker macros "
+                "cannot find a credential file.");
+    return false;
+  }
+  return true;
+}
+
+std::optional<Config> load_configuration(ConfigurationReport &report,
+                                         const fs::path &path) {
+  const std::string unparsable =
+      "configuration file " + path.string() + " cannot be parsed";
+  try {
+    return Config::load(path);
+  } catch (const ConfigValueError &ex) {
+    add_finding(report, DoctorLevel::error, unparsable, ex.what());
+  } catch (const std::exception &) {
+    add_finding(report, DoctorLevel::error, unparsable,
+                "Check that the file is readable and uses valid INI syntax.");
+  }
+  return std::nullopt;
+}
+
+void report_ignored_keys(ConfigurationReport &report, const Config &config) {
+  for (const auto &[section, key] : config.ignored_keys()) {
+    add_finding(report, DoctorLevel::warning,
+                "unknown key '" + key + "' in [" + section + "]",
+                strutil::ascii_iequals(section, "ui")
+                    ? "The [ui] section accepts fps, project_tag and theme. "
+                      "Unknown keys are ignored."
+                    : "Host sections accept only gpgfile. The key is ignored.");
+  }
+}
+
+// Records which tools the section needs, so the other checks know what to
+// look for.
+void note_section_kind(ConfigurationReport &report, std::string_view section) {
+  switch (section_kind(section)) {
+  case SectionKind::aws:
+    report.uses_aws = true;
+    if (!AwsSigners::valid_profile_name(section.substr(4))) {
+      add_finding(report, DoctorLevel::warning,
+                  "[" + std::string(section) +
+                      "] is not a valid AWS profile section",
+                  "The profile name must be 1 to 64 characters from letters, "
+                  "digits, '_', '-', '.' or '@'.");
+    }
+    break;
+  case SectionKind::docker:
+    report.uses_docker = true;
+    break;
+  case SectionKind::git:
+    report.uses_git = true;
+    break;
+  }
+}
+
+// Expands the section's gpgfile the way the runtime does and flags paths whose
+// meaning depends on the caller. Returns nothing when the section cannot be
+// checked any further.
+std::optional<fs::path> resolve_gpg_file(ConfigurationReport &report,
+                                         const Config::Entry &entry) {
+  const std::string section = "[" + entry.section + "]";
+  if (entry.gpg_file.empty()) {
+    add_finding(report, DoctorLevel::error, section + " has no gpgfile",
+                "Add a gpgfile= line with the path to the encrypted "
+                "credentials.");
+    return std::nullopt;
+  }
+
+  fs::path resolved;
+  try {
+    resolved = resolve_path(entry.gpg_file, false);
+  } catch (const std::exception &ex) {
+    add_finding(report, DoctorLevel::error,
+                "cannot resolve " + section + " gpgfile " + entry.gpg_file,
+                ex.what());
+    return std::nullopt;
+  }
+
+  if (has_unsupported_tilde(entry.gpg_file)) {
+    add_finding(report, DoctorLevel::warning,
+                section + " gpgfile uses an unsupported ~user path",
+                "Methuselah expands only ~/ and $HOME. Use an absolute path "
+                "or a path under your own home.");
+  } else if (fs::path(entry.gpg_file).is_relative() &&
+             !is_home_anchored(entry.gpg_file)) {
+    add_finding(report, DoctorLevel::warning,
+                section + " gpgfile is a relative path",
+                "The helper resolves it from the caller's working "
+                "directory, which differs between Git, AWS and Docker. Use "
+                "an absolute path.");
+  }
+  if (has_unexpanded_variable(resolved.string())) {
+    add_finding(report, DoctorLevel::warning,
+                section + " gpgfile contains an unexpanded variable",
+                "Methuselah expands only $HOME and ${HOME}. Use an absolute "
+                "path for other variables.");
+  }
+  return resolved;
+}
+
+void inspect_host_sections(ConfigurationReport &report, const Config &config,
+                           uid_t uid) {
+  // The runtime uses the first section that matches a name, ignoring case, so
+  // a later duplicate never takes effect.
+  std::set<std::string> seen_sections;
+  // A file shared by several sections is reported once per way it is opened.
+  std::set<std::pair<std::string, bool>> inspected;
+  for (const auto &entry : config.entries()) {
+    if (!seen_sections.insert(strutil::ascii_lower(entry.section)).second) {
+      continue;
+    }
+    note_section_kind(report, entry.section);
+    const auto resolved = resolve_gpg_file(report, entry);
+    if (!resolved) {
+      continue;
+    }
+    const bool reject_symlink = section_kind(entry.section) != SectionKind::git;
+    if (inspected.insert({resolved->string(), reject_symlink}).second) {
+      report.findings.push_back(credential_file_finding(
+          *resolved, entry.section, uid, reject_symlink));
+    }
+  }
+
+  if (config.entries().empty()) {
+    add_finding(report, DoctorLevel::info, "configuration has no host sections",
+                "Only [ui] settings are present. Git, AWS and Docker need a "
+                "host section with a gpgfile.");
+  }
 }
 
 } // namespace
@@ -990,13 +1347,9 @@ void check_caller_verification(Report &report,
 int run_doctor_cli_checks(std::ostream &out, const fs::path &waiver,
                           const std::vector<DoctorCliPolicy> &policies,
                           const TrustPolicy &trust) {
-  Report report(out, false);
+  ReportWriter report(out, false);
   for (const auto &policy : policies) {
-    if (policy.cli == DoctorCli::aws) {
-      check_cli(report, "AWS CLI v2", policy.options, "docs/aws.md");
-    } else {
-      check_cli(report, "Docker CLI", policy.options, "docs/docker.md");
-    }
+    check_cli(report, policy);
   }
   check_caller_policies(report, waiver, policies, trust);
   return report.finish();
@@ -1007,243 +1360,35 @@ std::vector<DoctorFinding> diagnose_credential_file(const fs::path &path,
                                                     uid_t uid,
                                                     bool reject_symlink) {
   std::vector<DoctorFinding> findings;
-  const std::string prefix =
-      "[" + std::string(section) + "] gpgfile " + path.string();
-
-  struct stat info{};
-  if (::lstat(path.c_str(), &info) != 0) {
-    if (errno == ENOENT) {
-      findings.push_back(
-          {DoctorLevel::error, prefix + " does not exist",
-           "Create and encrypt the credential file, or correct the path in "
-           "~/.config/methuselah.conf."});
-    } else {
-      findings.push_back({DoctorLevel::error, "cannot inspect " + prefix,
-                          std::strerror(errno)});
-    }
-    return findings;
-  }
-  const bool is_symlink = S_ISLNK(info.st_mode);
-  if (is_symlink) {
-    if (reject_symlink) {
-      findings.push_back(
-          {DoctorLevel::error, prefix + " is a symlink",
-           "The AWS and Docker helpers open the final path component with "
-           "O_NOFOLLOW. Point gpgfile at the encrypted file itself instead of "
-           "a link."});
-      return findings;
-    }
-    // Git canonicalizes the path before opening it, so a final symlink is
-    // accepted there. Inspect the target with the same rules.
-    if (::stat(path.c_str(), &info) != 0) {
-      findings.push_back({DoctorLevel::error,
-                          "cannot inspect the target of " + prefix,
-                          std::strerror(errno)});
-      return findings;
-    }
-  }
-  if (!S_ISREG(info.st_mode)) {
-    findings.push_back({DoctorLevel::error, prefix + " is not a regular file",
-                        "The helper only reads a regular encrypted file."});
-    return findings;
-  }
-  if (info.st_uid != uid) {
-    findings.push_back(
-        {DoctorLevel::error, prefix + " is not owned by you",
-         "The helper refuses a file owned by another account. Change the "
-         "owner to your account."});
-    return findings;
-  }
-  if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    findings.push_back(
-        {DoctorLevel::error, prefix + " is writable by group or others",
-         "Another account could replace the encrypted credentials. Set the "
-         "file permissions to 0600 (owner read and write only)."});
-    return findings;
-  }
-  if (::access(path.c_str(), R_OK) != 0) {
-    findings.push_back({DoctorLevel::error, prefix + " is not readable",
-                        std::strerror(errno)});
-    return findings;
-  }
-  if (info.st_size == 0) {
-    findings.push_back(
-        {DoctorLevel::warning, prefix + " is empty",
-         "There is nothing to decrypt. Encrypt the credential file again."});
-    return findings;
-  }
-  findings.push_back({DoctorLevel::ok,
-                      prefix + (is_symlink ? " is a symlink to a readable file"
-                                           : " is readable"),
-                      {}});
+  findings.push_back(
+      credential_file_finding(path, section, uid, reject_symlink));
   return findings;
 }
 
 ConfigurationReport diagnose_configuration(const DoctorOptions &options) {
   ConfigurationReport report;
-
-  {
-    const fs::path obsolete = options.home / ".config" / "pinentry.methuselah";
-    std::error_code ec;
-    if (fs::exists(obsolete, ec) && !ec) {
-      add(report, DoctorLevel::warning,
-          "found obsolete configuration " + obsolete.string(),
-          "Methuselah reads only ~/.config/methuselah.conf. Move any settings "
-          "from the old pinentry configuration to the new file.");
-    }
-  }
-
-  struct stat info{};
-  if (::stat(options.config_path.c_str(), &info) != 0) {
-    if (errno == ENOENT) {
-      add(report, DoctorLevel::warning,
-          "configuration file " + options.config_path.string() + " is missing",
-          "The Git, AWS and Docker macros need it. Create "
-          "~/.config/methuselah.conf with one [host] section per credential "
-          "file. Methuselah does not read XDG_CONFIG_HOME.");
-    } else {
-      add(report, DoctorLevel::error,
-          "cannot inspect configuration file " + options.config_path.string(),
-          std::strerror(errno));
-    }
+  check_obsolete_configuration(report, options.home);
+  if (!inspect_configuration_file(report, options)) {
     return report;
   }
-  report.present = true;
-
-  if (!S_ISREG(info.st_mode)) {
-    add(report, DoctorLevel::error,
-        "configuration file " + options.config_path.string() +
-            " is not a regular file");
+  const auto config = load_configuration(report, options.config_path);
+  if (!config) {
     return report;
   }
-  if (info.st_uid != options.uid) {
-    add(report, DoctorLevel::error,
-        "configuration file " + options.config_path.string() +
-            " is not owned by you",
-        "The helper reads configuration as your account. Change the owner "
-        "back to yourself.");
-  }
-  if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
-    add(report, DoctorLevel::error,
-        "configuration file " + options.config_path.string() +
-            " is writable by group or others",
-        "Another account could redirect the helper to different credential "
-        "files. Remove group and other write permission.");
-  }
-  if (info.st_size == 0) {
-    add(report, DoctorLevel::warning,
-        "configuration file " + options.config_path.string() + " is empty",
-        "It has no host sections, so the Git, AWS and Docker macros cannot "
-        "find a credential file.");
-    return report;
-  }
-
-  Config config;
-  try {
-    config = Config::load(options.config_path);
-  } catch (const ConfigValueError &ex) {
-    add(report, DoctorLevel::error,
-        "configuration file " + options.config_path.string() +
-            " cannot be parsed",
-        ex.what());
-    return report;
-  } catch (const std::exception &) {
-    add(report, DoctorLevel::error,
-        "configuration file " + options.config_path.string() +
-            " cannot be parsed",
-        "Check that the file is readable and uses valid INI syntax.");
-    return report;
-  }
-  for (const auto &[section, key] : config.ignored_keys()) {
-    add(report, DoctorLevel::warning,
-        "unknown key '" + key + "' in [" + section + "]",
-        strutil::ascii_iequals(section, "ui")
-            ? "The [ui] section accepts fps, project_tag and theme. "
-              "Unknown keys are ignored."
-            : "Host sections accept only gpgfile. The key is ignored.");
-  }
+  report_ignored_keys(report, *config);
   report.parsed = true;
-  add(report, DoctorLevel::ok,
-      "configuration file " + options.config_path.string() +
-          " parsed successfully");
-
-  std::set<std::string> seen_sections;
-  std::set<std::pair<std::string, bool>> inspected;
-  for (const auto &entry : config.entries()) {
-    if (!seen_sections.insert(strutil::ascii_lower(entry.section)).second) {
-      continue;
-    }
-    const SectionKind kind = section_kind(entry.section);
-    if (kind == SectionKind::aws) {
-      report.uses_aws = true;
-      if (!AwsSigners::valid_profile_name(entry.section.substr(4))) {
-        add(report, DoctorLevel::warning,
-            "[" + entry.section + "] is not a valid AWS profile section",
-            "The profile name must be 1 to 64 characters from letters, "
-            "digits, '_', '-', '.' or '@'.");
-      }
-    } else if (kind == SectionKind::docker) {
-      report.uses_docker = true;
-    } else {
-      report.uses_git = true;
-    }
-
-    if (entry.gpg_file.empty()) {
-      add(report, DoctorLevel::error, "[" + entry.section + "] has no gpgfile",
-          "Add a gpgfile= line with the path to the encrypted credentials.");
-      continue;
-    }
-
-    fs::path resolved;
-    try {
-      resolved = resolve_path(entry.gpg_file, false);
-    } catch (const std::exception &ex) {
-      add(report, DoctorLevel::error,
-          "cannot resolve [" + entry.section + "] gpgfile " + entry.gpg_file,
-          ex.what());
-      continue;
-    }
-    if (has_unsupported_tilde(entry.gpg_file)) {
-      add(report, DoctorLevel::warning,
-          "[" + entry.section + "] gpgfile uses an unsupported ~user path",
-          "Methuselah expands only ~/ and $HOME. Use an absolute path or a "
-          "path under your own home.");
-    } else if (fs::path(entry.gpg_file).is_relative() &&
-               !is_home_anchored(entry.gpg_file)) {
-      add(report, DoctorLevel::warning,
-          "[" + entry.section + "] gpgfile is a relative path",
-          "The helper resolves it from the caller's working directory, which "
-          "differs between Git, AWS and Docker. Use an absolute path.");
-    }
-    if (has_unexpanded_variable(resolved.string())) {
-      add(report, DoctorLevel::warning,
-          "[" + entry.section + "] gpgfile contains an unexpanded variable",
-          "Methuselah expands only $HOME and ${HOME}. Use an absolute path "
-          "for other variables.");
-    }
-    const bool reject_symlink = kind != SectionKind::git;
-    if (inspected.insert({resolved.string(), reject_symlink}).second) {
-      const auto findings = diagnose_credential_file(
-          resolved, entry.section, options.uid, reject_symlink);
-      report.findings.insert(report.findings.end(), findings.begin(),
-                             findings.end());
-    }
-  }
-
-  if (config.entries().empty()) {
-    add(report, DoctorLevel::info, "configuration has no host sections",
-        "Only [ui] settings are present. Git, AWS and Docker need a host "
-        "section with a gpgfile.");
-  }
-
+  add_finding(report, DoctorLevel::ok,
+              "configuration file " + options.config_path.string() +
+                  " parsed successfully");
+  inspect_host_sections(report, *config, options.uid);
   return report;
 }
 
 int run_doctor(std::ostream &out, DoctorColorMode color) {
-  Report report(out, should_colorize(out, color));
+  ReportWriter report(out, should_colorize(out, color));
   report.header();
 
-  std::filesystem::path home;
+  fs::path home;
   try {
     home = home_path();
   } catch (const std::exception &ex) {
@@ -1255,12 +1400,13 @@ int run_doctor(std::ostream &out, DoctorColorMode color) {
   const DoctorOptions options{home, home / ".config" / "methuselah.conf",
                               ::getuid()};
   const ConfigurationReport config = diagnose_configuration(options);
+  const std::vector<DoctorCliPolicy> policies = configured_cli_policies(config);
 
   check_environment(report, options);
   report.section("your configuration");
   report.add(config.findings);
-  check_prerequisites(report, config);
-  check_caller_verification(report, config);
+  check_prerequisites(report, config, policies);
+  check_caller_verification(report, policies);
 
   return report.finish();
 }

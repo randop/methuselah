@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic color is disabled by non-empty `NO_COLOR` or by `TERM=dumb`
   (even when `NO_COLOR` is unset). Empty `NO_COLOR` does not disable color.
 
+### Changed
+- An invalid `fps`, `project_tag`, or `theme` value in `[ui]` is still
+  rejected, but the message now lists the accepted values instead of repeating
+  the rejected one.
+
 ## [0.9.9] - 2026-12-02
 
 ### Added
