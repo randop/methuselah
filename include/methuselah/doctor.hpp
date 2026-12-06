@@ -63,6 +63,12 @@ diagnose_credential_file(const std::filesystem::path &path,
                          std::string_view section, uid_t uid,
                          bool reject_symlink = true);
 
+// Checks one optional wrapper script without running it: regular, executable,
+// owned by the user or root, and not writable by group or others. Exposed for
+// unit tests.
+[[nodiscard]] std::vector<DoctorFinding>
+diagnose_wrapper(const std::filesystem::path &path, uid_t uid);
+
 // The CLIs whose callers the helpers verify.
 enum class DoctorCli { aws, docker };
 

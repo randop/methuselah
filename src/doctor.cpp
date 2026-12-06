@@ -705,6 +705,72 @@ void check_ssh(ReportWriter &report) {
   }
 }
 
+// The wrappers are optional, but when installed the caller runs them to start
+// a passphrase dialog, so their path and permissions matter.
+bool check_wrapper(ReportWriter &report, std::string_view name,
+                   std::string_view purpose, uid_t uid) {
+  const auto wrapper = find_in_path(name);
+  if (!wrapper) {
+    report.info("optional wrapper " + std::string(name) + " is not in PATH",
+                "Install scripts/" + std::string(name) +
+                    " in a PATH directory to use Methuselah as " +
+                    std::string(purpose) + ".");
+    return false;
+  }
+  if (wrapper->is_relative()) {
+    report.warning(std::string(name) +
+                       " first resolves through a relative PATH entry",
+                   "Found " + escape_controls(wrapper->string()) +
+                       ". Use an absolute PATH entry so the caller always "
+                       "finds the intended wrapper.");
+    return true;
+  }
+  report.add(diagnose_wrapper(*wrapper, uid));
+  return true;
+}
+
+void check_wrapper_helper(ReportWriter &report) {
+  const auto helper = find_in_path("methuselah");
+  if (!helper) {
+    report.warning("methuselah is not in PATH",
+                   "The shipped wrappers run methuselah by name. Install the "
+                   "helper in a PATH directory, or edit the wrappers to use an "
+                   "absolute path.");
+    return;
+  }
+  if (helper->is_relative()) {
+    report.warning("methuselah first resolves through a relative PATH entry",
+                   "Found " + escape_controls(helper->string()) +
+                       ". The wrappers could run a different program depending "
+                       "on their working directory.");
+    return;
+  }
+  const auto self = current_executable();
+  if (!self) {
+    report.warning("cannot compare methuselah in PATH with this executable",
+                   "The helper path could not be read from /proc/self/exe.");
+    return;
+  }
+  if (same_executable(*helper, *self)) {
+    report.ok("methuselah in PATH resolves to this executable");
+  } else {
+    report.warning("methuselah in PATH resolves to another executable",
+                   "Found " + escape_controls(helper->string()) +
+                       ". The wrappers will run that program instead of this "
+                       "Methuselah binary.");
+  }
+}
+
+void check_wrappers(ReportWriter &report, uid_t uid) {
+  const bool gpg = check_wrapper(report, "methuselah-gpg-wrapper",
+                                 "gpg-agent's pinentry-program", uid);
+  const bool ssh =
+      check_wrapper(report, "methuselah-ssh-wrapper", "SSH_ASKPASS", uid);
+  if (gpg || ssh) {
+    check_wrapper_helper(report);
+  }
+}
+
 // The display names and documentation of one supported CLI. The installation
 // check names the AWS CLI by its major version, while the pin and signer
 // findings use the shorter names.
@@ -854,13 +920,14 @@ void check_docker_entrypoint(ReportWriter &report) {
 
 std::vector<CheckedCli>
 check_prerequisites(ReportWriter &report, const ConfigurationReport &config,
-                    const std::vector<DoctorCliPolicy> &policies) {
+                    const std::vector<DoctorCliPolicy> &policies, uid_t uid) {
   report.section("for prerequisites");
   check_gpg(report);
   if (config.uses_git) {
     check_git(report);
   }
   check_ssh(report);
+  check_wrappers(report, uid);
   auto checked = check_clis(report, policies);
   if (config.uses_docker) {
     check_docker_entrypoint(report);
@@ -1236,6 +1303,54 @@ DoctorFinding credential_file_finding(const fs::path &path,
           {}};
 }
 
+// One finding about an optional wrapper script. A wrapper handles secrets, so
+// another account being able to replace it is a risk even though the script
+// itself is not secret.
+DoctorFinding wrapper_script_finding(const fs::path &path, uid_t uid) {
+  const std::string prefix = "wrapper " + path.string();
+  const auto problem = [](DoctorLevel level, std::string message,
+                          std::string explanation) {
+    return DoctorFinding{level, std::move(message), std::move(explanation)};
+  };
+
+  const FileStat file = stat_path(path);
+  if (!file.ok()) {
+    if (file.missing()) {
+      return problem(DoctorLevel::error, prefix + " does not exist",
+                     "Install the wrapper from the scripts directory, or "
+                     "remove it from PATH.");
+    }
+    return problem(DoctorLevel::error, "cannot inspect " + prefix,
+                   errno_message(file.error));
+  }
+  const struct stat &info = file.info;
+  if (!S_ISREG(info.st_mode)) {
+    return problem(DoctorLevel::error, prefix + " is not a regular file",
+                   "A wrapper must be a regular script or executable.");
+  }
+  if (::access(path.c_str(), X_OK) != 0) {
+    return problem(DoctorLevel::error, prefix + " is not executable",
+                   "The caller runs the wrapper directly. Run: chmod +x " +
+                       path.string());
+  }
+  if (info.st_uid != uid && info.st_uid != 0) {
+    return problem(DoctorLevel::warning,
+                   prefix + " is not owned by you or root",
+                   "Another account could change what the wrapper executes "
+                   "while it handles your passphrase. Keep the wrapper owned "
+                   "by yourself or root.");
+  }
+  if ((info.st_mode & (S_IWGRP | S_IWOTH)) != 0) {
+    return problem(DoctorLevel::warning,
+                   prefix + " is writable by group or others",
+                   "Another account could change what the wrapper executes "
+                   "while it handles your passphrase. Remove group and other "
+                   "write permission.");
+  }
+  return {
+      DoctorLevel::ok, prefix + " is executable and privately writable", {}};
+}
+
 void check_obsolete_configuration(ConfigurationReport &report,
                                   const fs::path &home) {
   const fs::path obsolete = home / ".config" / "pinentry.methuselah";
@@ -1448,6 +1563,10 @@ std::vector<DoctorFinding> diagnose_credential_file(const fs::path &path,
   return findings;
 }
 
+std::vector<DoctorFinding> diagnose_wrapper(const fs::path &path, uid_t uid) {
+  return {wrapper_script_finding(path, uid)};
+}
+
 ConfigurationReport diagnose_configuration(const DoctorOptions &options) {
   ConfigurationReport report;
   check_obsolete_configuration(report, options.home);
@@ -1486,7 +1605,8 @@ int run_doctor(std::ostream &out, DoctorColorMode color) {
   check_environment(report, options);
   report.section("your configuration");
   report.add(config.findings);
-  const auto checked = check_prerequisites(report, config, policies);
+  const auto checked =
+      check_prerequisites(report, config, policies, options.uid);
   check_caller_verification(report, checked);
 
   return report.finish();

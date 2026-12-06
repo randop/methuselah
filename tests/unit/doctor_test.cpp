@@ -158,6 +158,48 @@ void test_credential_file() {
   }
 }
 
+void test_wrapper_script() {
+  TestDirectory dir;
+  if (dir.path.empty()) {
+    return;
+  }
+
+  const fs::path missing = dir.path / "missing-wrapper";
+  auto findings = diagnose_wrapper(missing, ::getuid());
+  CHECK(has_level(findings, DoctorLevel::error));
+  CHECK(has_message(findings, DoctorLevel::error, "does not exist"));
+
+  const fs::path wrapper = dir.path / "methuselah-gpg-wrapper";
+  write_file(wrapper, "#!/bin/sh\nexec methuselah --macro=gpg\n",
+             fs::perms::owner_all);
+  findings = diagnose_wrapper(wrapper, ::getuid());
+  CHECK(findings.size() == 1 && findings[0].level == DoctorLevel::ok);
+
+  // A symlink to a private executable is a normal way to install a wrapper.
+  const fs::path link = dir.path / "linked-wrapper";
+  std::error_code ec;
+  fs::create_symlink(wrapper, link, ec);
+  CHECK(!ec);
+  findings = diagnose_wrapper(link, ::getuid());
+  CHECK(findings.size() == 1 && findings[0].level == DoctorLevel::ok);
+
+  const fs::path directory = dir.path / "wrapper-directory";
+  CHECK(fs::create_directory(directory));
+  findings = diagnose_wrapper(directory, ::getuid());
+  CHECK(has_level(findings, DoctorLevel::error));
+  CHECK(has_message(findings, DoctorLevel::error, "not a regular file"));
+
+  write_file(wrapper, "#!/bin/sh\n",
+             fs::perms::owner_read | fs::perms::owner_write);
+  findings = diagnose_wrapper(wrapper, ::getuid());
+  CHECK(has_message(findings, DoctorLevel::error, "not executable"));
+
+  write_file(wrapper, "#!/bin/sh\n",
+             fs::perms::owner_all | fs::perms::group_write);
+  findings = diagnose_wrapper(wrapper, ::getuid());
+  CHECK(has_message(findings, DoctorLevel::warning, "writable"));
+}
+
 void test_missing_configuration() {
   TestDirectory dir;
   if (dir.path.empty()) {
@@ -456,6 +498,8 @@ void test_report_colors() {
   (void)run_doctor(plain, DoctorColorMode::never);
   CHECK(plain.str().find("The doctor will see you now...") !=
         std::string::npos);
+  CHECK(plain.str().find("methuselah-gpg-wrapper") != std::string::npos);
+  CHECK(plain.str().find("methuselah-ssh-wrapper") != std::string::npos);
   CHECK(plain.str().find("\x1b[") == std::string::npos);
 
   // A non-standard stream is never a terminal, so automatic stays plain.
@@ -746,6 +790,7 @@ void test_caller_policies() {
 
 int main() {
   test_credential_file();
+  test_wrapper_script();
   test_missing_configuration();
   test_empty_configuration();
   test_valid_configuration();

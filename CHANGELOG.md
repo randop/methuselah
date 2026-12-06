@@ -15,6 +15,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   automatic color is disabled by non-empty `NO_COLOR` or by `TERM=dumb`
   (even when `NO_COLOR` is unset). Empty `NO_COLOR` does not disable color.
 
+- Doctor checks the optional `methuselah-gpg-wrapper` and
+  `methuselah-ssh-wrapper` scripts in `PATH`: executability, ownership,
+  group or other write access, and whether `methuselah` resolves to the
+  running helper.
+
 ### Changed
 - An invalid `fps`, `project_tag`, or `theme` value in `[ui]` is still
   rejected, but the message now lists the accepted values instead of repeating
