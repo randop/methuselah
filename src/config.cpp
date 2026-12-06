@@ -1,11 +1,9 @@
 #include "methuselah/config.hpp"
-
 #include "methuselah/text_util.hpp"
 
 #include <boost/algorithm/string/trim.hpp>
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
-
 #include <fstream>
 #include <iterator>
 #include <sstream>

@@ -1,5 +1,4 @@
 #include "methuselah/aws_signers.hpp"
-
 #include "methuselah/security.hpp"
 
 #include <algorithm>

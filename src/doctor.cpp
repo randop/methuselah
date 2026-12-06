@@ -1,12 +1,11 @@
 #include "config.h"
 
-#include "methuselah/doctor.hpp"
-
 #include "methuselah/aws_cli_verifier.hpp"
 #include "methuselah/aws_signers.hpp"
 #include "methuselah/config.hpp"
 #include "methuselah/docker_cli_verifier.hpp"
 #include "methuselah/docker_signers.hpp"
+#include "methuselah/doctor.hpp"
 #include "methuselah/fd_io.hpp"
 #include "methuselah/git_helper.hpp"
 #include "methuselah/path.hpp"
@@ -19,6 +18,7 @@
 #include <cstddef>
 #include <cstdlib>
 #include <exception>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <initializer_list>
@@ -29,13 +29,11 @@
 #include <set>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 #include <vector>
-
-#include <fcntl.h>
-#include <sys/stat.h>
-#include <unistd.h>
 
 namespace methuselah {
 namespace {

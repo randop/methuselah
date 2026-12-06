@@ -2,7 +2,6 @@
 
 #include <boost/scope/unique_fd.hpp>
 #include <boost/system/result.hpp>
-
 #include <cerrno>
 #include <cstddef>
 #include <string>

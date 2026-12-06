@@ -2,12 +2,11 @@
 
 #include "methuselah/cli_verifier.hpp"
 
-#include <sys/types.h>
-
 #include <filesystem>
 #include <iosfwd>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
 #include <vector>
 
 namespace methuselah {

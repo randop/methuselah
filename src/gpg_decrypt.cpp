@@ -1,10 +1,8 @@
 #include "methuselah/gpg_decrypt.hpp"
-
 #include "methuselah/text_util.hpp"
 
 #include <boost/scope/unique_resource.hpp>
 #include <boost/system/result.hpp>
-
 #include <cerrno>
 #include <gpgme.h>
 #include <stdexcept>

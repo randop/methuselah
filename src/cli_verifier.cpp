@@ -1,35 +1,30 @@
 #include "config.h"
 
 #include "methuselah/cli_verifier.hpp"
-
 #include "methuselah/fd_io.hpp"
 #include "methuselah/process_info.hpp"
 #include "methuselah/text_util.hpp"
 
-#include <boost/container/flat_set.hpp>
-
-#include <spdlog/spdlog.h>
-
-#include <sodium.h>
-
 #include <algorithm>
 #include <array>
+#include <boost/container/flat_set.hpp>
 #include <cerrno>
 #include <charconv>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <iterator>
 #include <optional>
-#include <string>
-#include <string_view>
-#include <vector>
-
-#include <fcntl.h>
 #include <poll.h>
 #include <pwd.h>
+#include <sodium.h>
+#include <spdlog/spdlog.h>
+#include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#include <vector>
 
 namespace methuselah {
 namespace {

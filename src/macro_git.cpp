@@ -1,23 +1,21 @@
 #include "config.h"
 
-#include "methuselah/macros.hpp"
-
 #include "methuselah/config.hpp"
 #include "methuselah/git_credentials.hpp"
 #include "methuselah/gpg_decrypt.hpp"
 #include "methuselah/macro_common.hpp"
+#include "methuselah/macros.hpp"
 #include "methuselah/path.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
 #include "methuselah/ui_session.hpp"
-
-#include <spdlog/spdlog.h>
 
 #include <cstdlib>
 #include <cstring>
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <spdlog/spdlog.h>
 
 namespace methuselah {
 namespace {

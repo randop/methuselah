@@ -4,9 +4,8 @@
 #include <cstddef>
 #include <iostream>
 #include <string_view>
-#include <utility>
-
 #include <unistd.h>
+#include <utility>
 
 namespace methuselah {
 

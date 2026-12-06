@@ -7,16 +7,14 @@
 #include "methuselah/security.hpp"
 #include "methuselah/signal_guard.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string_view>
-#include <system_error>
-
 #include <sys/types.h>
+#include <system_error>
 #include <unistd.h>
 
 namespace methuselah {

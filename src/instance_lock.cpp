@@ -1,6 +1,6 @@
-#include "methuselah/instance_lock.hpp"
-
 #include "config.h"
+
+#include "methuselah/instance_lock.hpp"
 #include "methuselah/signal_guard.hpp"
 
 #include <cerrno>

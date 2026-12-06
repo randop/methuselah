@@ -20,10 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   rejected, but the message now lists the accepted values instead of repeating
   the rejected one.
 
-<!-- coderabbit-ai-generated:v1 -->
-
-<!-- coderabbit-ai-generated-section:v1:837934e747a7a7c2d33e8f3e32fdc44bbef404c5528627e153c907220c986e51 -->
-
 ### Fixed
 - Doctor checks pins against the CLI candidates it reported, rejects relative
   Docker helper PATH matches, escapes diagnostic control characters, and
@@ -31,8 +27,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Doctor inspects and parses configuration through one file descriptor.
   Top-level INI keys are ignored, and host sections without `gpgfile` are
   reported. Git paths and permission advice now match Git helper behavior.
-
-<!-- /coderabbit-ai-generated:v1 -->
 
 ## [0.9.9] - 2026-12-02
 

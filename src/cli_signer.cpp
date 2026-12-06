@@ -1,5 +1,4 @@
 #include "methuselah/cli_signer.hpp"
-
 #include "methuselah/security.hpp"
 #include "methuselah/text_util.hpp"
 

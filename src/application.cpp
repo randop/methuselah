@@ -1,7 +1,6 @@
 #include "config.h"
 
 #include "methuselah/application.hpp"
-
 #include "methuselah/doctor.hpp"
 #include "methuselah/instance_lock.hpp"
 #include "methuselah/logging.hpp"
@@ -10,12 +9,11 @@
 #include "methuselah/security.hpp"
 #include "methuselah/signal_guard.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <algorithm>
 #include <array>
 #include <cstdlib>
 #include <iostream>
+#include <spdlog/spdlog.h>
 #include <string_view>
 
 namespace methuselah {

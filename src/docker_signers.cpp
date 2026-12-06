@@ -1,12 +1,10 @@
 #include "methuselah/docker_signers.hpp"
-
 #include "methuselah/docker_credentials.hpp"
 #include "methuselah/security.hpp"
 #include "methuselah/text_util.hpp"
 
-#include <boost/container/flat_set.hpp>
-
 #include <algorithm>
+#include <boost/container/flat_set.hpp>
 #include <string>
 
 namespace methuselah {

@@ -1,21 +1,18 @@
 #include "config.h"
 
 #include "methuselah/docker_cli_verifier.hpp"
-
 #include "methuselah/text_util.hpp"
-
-#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
 #include <cerrno>
 #include <filesystem>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
-#include <vector>
-
 #include <sys/stat.h>
+#include <vector>
 
 namespace methuselah {
 namespace {

@@ -1,14 +1,12 @@
 #include "methuselah/memory_guard.hpp"
 #include "methuselah/secure_memory.hpp"
 
-#include <sodium.h>
-
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
-#include <string>
-
 #include <fcntl.h>
+#include <sodium.h>
+#include <string>
 #include <sys/prctl.h>
 #include <sys/resource.h>
 #include <unistd.h>
