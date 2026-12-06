@@ -18,6 +18,7 @@
 #include <utility>
 #include <vector>
 
+#include <sys/stat.h>
 #include <unistd.h>
 
 using namespace methuselah;
@@ -261,11 +262,21 @@ void test_missing_gpgfile() {
     return;
   }
 
-  write_file(dir.path / "methuselah.conf", "[aws:default]\nother = value\n");
+  write_file(dir.path / "methuselah.conf", "aws:ignored = value\n"
+                                           "docker:ignored =\n"
+                                           "[aws:default]\nother = value\n"
+                                           "[git.empty]\n# no settings\n");
+
   const auto report = diagnose_configuration(options_for(dir));
   CHECK(report.parsed);
   CHECK(report.uses_aws);
-  CHECK(has_message(report.findings, DoctorLevel::error, "has no gpgfile"));
+  CHECK(!report.uses_docker);
+  CHECK(report.uses_git);
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "[aws:default] has no gpgfile"));
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "[git.empty] has no gpgfile"));
+  CHECK(!has_message(report.findings, DoctorLevel::error, "ignored"));
   CHECK(has_message(report.findings, DoctorLevel::warning, "unknown key"));
 }
 
@@ -345,6 +356,14 @@ void test_bad_credential_file() {
   report = diagnose_configuration(options_for(dir));
   CHECK(has_message(report.findings, DoctorLevel::error, "symlink"));
 
+  const auto unresolved = dir.path / "absent" / ".." / "target.gpg";
+  write_file(dir.path / "methuselah.conf",
+             "[git.example]\ngpgfile = " + unresolved.string() +
+                 "\n[aws:default]\ngpgfile = " + unresolved.string() + "\n");
+  report = diagnose_configuration(options_for(dir));
+  CHECK(has_message(report.findings, DoctorLevel::ok, "[git.example] gpgfile"));
+  CHECK(has_message(report.findings, DoctorLevel::error, "does not exist"));
+
   // The same path needs both rulings when Git and AWS share it.
   write_file(dir.path / "methuselah.conf", "[git.example]\n"
                                            "gpgfile = " +
@@ -362,7 +381,8 @@ void test_bad_credential_file() {
                                            "gpgfile = " +
                                                target.string() + "\n");
   report = diagnose_configuration(options_for(dir));
-  CHECK(has_message(report.findings, DoctorLevel::error, "writable"));
+  CHECK(has_message(report.findings, DoctorLevel::warning, "writable"));
+  CHECK(!has_level(report.findings, DoctorLevel::error));
 }
 
 void test_first_host_match() {
@@ -520,6 +540,10 @@ void test_file_ownership() {
       diagnose_credential_file(file, "aws:default", ::getuid() + 1);
   CHECK(findings.size() == 1);
   CHECK(has_message(findings, DoctorLevel::error, "not owned by you"));
+  const auto git_findings =
+      diagnose_credential_file(file, "git.example", ::getuid() + 1, false);
+  CHECK(has_message(git_findings, DoctorLevel::warning, "not owned by you"));
+  CHECK(!has_level(git_findings, DoctorLevel::error));
 
   write_file(dir.path / "methuselah.conf", "[git.example]\n"
                                            "gpgfile = " +
@@ -554,6 +578,22 @@ void test_configuration_file_rules() {
   CHECK(!report.parsed);
   CHECK(has_message(report.findings, DoctorLevel::error,
                     "is not a regular file"));
+
+  CHECK(fs::remove(config));
+  const auto target = dir.path / "target";
+  write_file(target, "[ui]\nfps = yes\n");
+  fs::create_symlink(target, config);
+  report = diagnose_configuration(options_for(dir));
+  CHECK(report.parsed);
+  CHECK(!has_level(report.findings, DoctorLevel::error));
+
+  CHECK(fs::remove(target));
+  CHECK(::mkfifo(target.c_str(), 0600) == 0);
+  report = diagnose_configuration(options_for(dir));
+  CHECK(report.present);
+  CHECK(!report.parsed);
+  CHECK(has_message(report.findings, DoctorLevel::error,
+                    "is not a regular file"));
 }
 
 // The summary names each count with the right verb and plural, and only an
@@ -583,7 +623,8 @@ void test_summary() {
   CHECK(one_warning.str().find("Everything seems fine") == std::string::npos);
 
   // No installation to find is an error; an absent pin adds a second warning.
-  const CliVerifier::Options options("fixture-cli");
+  CliVerifier::Options options("fixture-cli");
+  options.candidates = {dir.path / "line\nbreak\x1b[2J"};
   std::ostringstream mixed;
   CHECK(run_doctor_cli_checks(
             mixed, waiver,
@@ -591,7 +632,29 @@ void test_summary() {
             trust) == EXIT_FAILURE);
   CHECK(mixed.str().find("\nThere are 2 warnings!\n") != std::string::npos);
   CHECK(mixed.str().find("\nThere is 1 error!\n") != std::string::npos);
+  CHECK(mixed.str().find("Expected one of:\n              - ") !=
+        std::string::npos);
+  CHECK(mixed.str().find("line\\x0abreak\\x1b[2J\n") != std::string::npos);
+  CHECK(mixed.str().find("\x1b") == std::string::npos);
 }
+
+// Remove the executable as soon as Doctor announces it, before the pin check.
+class RemoveOnAnnouncement : public std::stringbuf {
+public:
+  explicit RemoveOnAnnouncement(const fs::path &path) : path_(path) {}
+
+protected:
+  std::streamsize xsputn(const char *data, std::streamsize size) override {
+    if (std::string_view(data, static_cast<std::size_t>(size))
+            .find("installation is trusted:") != std::string_view::npos) {
+      CHECK(fs::remove(path_));
+    }
+    return std::stringbuf::xsputn(data, size);
+  }
+
+private:
+  fs::path path_;
+};
 
 void test_caller_policies() {
   TestDirectory dir(fs::current_path());
@@ -671,6 +734,12 @@ void test_caller_policies() {
            "ERROR   the " + name + " signer policy " + signer.string() +
                " is malformed");
   }
+  write_file(signer, "default " + std::string(40, 'a') + "\n");
+  RemoveOnAnnouncement buffer(candidate);
+  std::ostream out(&buffer);
+  CHECK(run_doctor_cli_checks(out, waiver, {{DoctorCli::aws, options, signer}},
+                              trust) == EXIT_FAILURE);
+  CHECK(buffer.str().find("pin check did not complete") != std::string::npos);
 }
 
 } // namespace

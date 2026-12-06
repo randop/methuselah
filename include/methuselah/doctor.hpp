@@ -50,8 +50,8 @@ struct ConfigurationReport {
 
 // Inspects the configuration and its first-match GPG files without decrypting
 // anything. The files are checked with the same rules the credential flows
-// apply: regular, owned by the user, readable, and not writable by group or
-// others.
+// apply. Ownership and group/other write permissions are hardening
+// advice for Git and requirements for AWS and Docker.
 [[nodiscard]] ConfigurationReport
 diagnose_configuration(const DoctorOptions &options);
 

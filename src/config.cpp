@@ -2,9 +2,13 @@
 
 #include "methuselah/text_util.hpp"
 
+#include <boost/algorithm/string/trim.hpp>
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 
+#include <fstream>
+#include <iterator>
+#include <sstream>
 #include <stdexcept>
 #include <string>
 
@@ -58,11 +62,28 @@ bool is_known_key(bool ui_section, std::string_view key) {
 } // namespace
 
 Config Config::load(const std::filesystem::path &path) {
+  using boost::property_tree::ini_parser::ini_parser_error;
+  std::ifstream input(path);
+  if (!input) {
+    throw ini_parser_error("cannot open file", path.string(), 0);
+  }
+  const std::string contents((std::istreambuf_iterator<char>(input)),
+                             std::istreambuf_iterator<char>());
+  try {
+    return parse(contents);
+  } catch (const ini_parser_error &ex) {
+    throw ini_parser_error(ex.message(), path.string(), ex.line());
+  }
+}
+
+Config Config::parse(std::string_view contents) {
   boost::property_tree::ptree pt;
-  boost::property_tree::ini_parser::read_ini(path.string(), pt);
+  std::istringstream input{std::string(contents)};
+  boost::property_tree::ini_parser::read_ini(input, pt);
 
   Config config;
-  for (const auto &[host, subtree] : pt) {
+  const auto add_section = [&](const std::string &host,
+                               const boost::property_tree::ptree &subtree) {
     // `[ui]` holds settings, not a host, so it never maps to a gpg file.
     const bool ui = strutil::ascii_iequals(host, kUiSection);
     for (const auto &item : subtree) {
@@ -81,10 +102,38 @@ Config Config::load(const std::filesystem::path &path) {
       if (const auto theme = subtree.get_optional<std::string>("theme")) {
         config.ui_.theme = parse_theme(*theme);
       }
-      continue;
+      return;
     }
     config.entries_.push_back({host, subtree.get<std::string>("gpgfile", "")});
+  };
+
+  // Boost drops empty sections, and a top-level key with an empty value
+  // looks just like one in the tree. Use the validated headers for section
+  // identity and order, and the tree for their values.
+  const boost::property_tree::ptree empty;
+  std::optional<std::string> section;
+  bool has_keys = false;
+  const auto flush = [&] {
+    if (section) {
+      add_section(*section, has_keys ? pt.find(*section)->second : empty);
+    }
+  };
+  while (!contents.empty()) {
+    std::string line(strutil::next_line(contents));
+    boost::trim(line, input.getloc());
+    if (line.empty() || line.front() == ';' || line.front() == '#') {
+      continue;
+    }
+    if (line.front() == '[') {
+      flush();
+      section =
+          boost::trim_copy(line.substr(1, line.find(']') - 1), input.getloc());
+      has_keys = false;
+    } else if (section) {
+      has_keys = true;
+    }
   }
+  flush();
   return config;
 }
 

@@ -44,6 +44,7 @@ public:
   };
 
   [[nodiscard]] static Config load(const std::filesystem::path &path);
+  [[nodiscard]] static Config parse(std::string_view contents);
 
   [[nodiscard]] const std::vector<IgnoredKey> &ignored_keys() const noexcept {
     return ignored_keys_;
