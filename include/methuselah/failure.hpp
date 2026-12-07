@@ -1,7 +1,6 @@
 #pragma once
 
 #include <boost/system/result.hpp>
-
 #include <string>
 #include <string_view>
 #include <system_error>

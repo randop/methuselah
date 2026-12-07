@@ -1,8 +1,7 @@
 #include "config.h"
 
-#include "methuselah/macros.hpp"
-
 #include "methuselah/macro_common.hpp"
+#include "methuselah/macros.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
 #include "methuselah/ui_session.hpp"

@@ -1462,6 +1462,17 @@ void test_config() {
   CHECK(!config.gpg_file_for("empty")); // empty gpgfile means none
   CHECK(!config.gpg_file_for("nokey")); // section without a gpgfile key
 
+  write("[a]\n# no settings\n[a]\ngpgfile=/x\n");
+  const Config empty_duplicate = Config::load(file);
+  CHECK(empty_duplicate.entries().size() == 2);
+  CHECK(empty_duplicate.gpg_file_for("a") == "/x");
+
+  // Different casing passes INI validation but matches at runtime.
+  write("[a]\ngpgfile=\n[A]\ngpgfile=/x\n");
+  CHECK(!Config::load(file).gpg_file_for("a"));
+  write("[a]\nother=1\n[A]\ngpgfile=/x\n");
+  CHECK(!Config::load(file).gpg_file_for("a"));
+
   write("[a]\ngpgfile=/x\n[a]\ngpgfile=/y\n");
   CHECK(load_throws(file)); // duplicate section
   write("[a]\ngpgfile=/x\ngpgfile=/y\n");

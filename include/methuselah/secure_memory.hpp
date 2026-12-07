@@ -1,18 +1,15 @@
 #pragma once
 
-#include <boost/scope/scope_exit.hpp>
-
-#include <sodium.h>
-
 #include <algorithm>
 #include <array>
+#include <boost/scope/scope_exit.hpp>
 #include <cerrno>
 #include <cstddef>
 #include <limits>
 #include <new>
+#include <sodium.h>
 #include <string>
 #include <string_view>
-
 #include <unistd.h>
 
 namespace methuselah {

@@ -1,14 +1,12 @@
 #include "config.h"
 
 #include "methuselah/macro_common.hpp"
-
 #include "methuselah/path.hpp"
 #include "methuselah/signal_guard.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <exception>
 #include <iostream>
+#include <spdlog/spdlog.h>
 #include <system_error>
 
 namespace methuselah {

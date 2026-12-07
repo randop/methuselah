@@ -1,10 +1,7 @@
 #include "config.h"
 
 #include "methuselah/aws_cli_verifier.hpp"
-
 #include "methuselah/text_util.hpp"
-
-#include <spdlog/spdlog.h>
 
 #include <algorithm>
 #include <array>
@@ -13,12 +10,12 @@
 #include <fstream>
 #include <iterator>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
-#include <vector>
-
 #include <sys/stat.h>
 #include <unistd.h>
+#include <vector>
 
 namespace methuselah {
 namespace {

@@ -1,16 +1,14 @@
 #include "methuselah/process_info.hpp"
-
 #include "methuselah/fd_io.hpp"
-
-#include <fcntl.h>
-#include <unistd.h>
 
 #include <algorithm>
 #include <charconv>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <string_view>
 #include <system_error>
+#include <unistd.h>
 #include <utility>
 
 namespace methuselah {

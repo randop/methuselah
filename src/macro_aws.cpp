@@ -1,20 +1,18 @@
 #include "config.h"
 
-#include "methuselah/macros.hpp"
-
 #include "methuselah/aws_cli_verifier.hpp"
 #include "methuselah/aws_credentials.hpp"
 #include "methuselah/aws_signers.hpp"
 #include "methuselah/credential_flow.hpp"
 #include "methuselah/macro_common.hpp"
+#include "methuselah/macros.hpp"
 #include "methuselah/path.hpp"
 #include "methuselah/process_info.hpp"
-
-#include <spdlog/spdlog.h>
 
 #include <cstdlib>
 #include <iostream>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string>
 
 namespace methuselah {

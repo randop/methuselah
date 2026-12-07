@@ -1,16 +1,14 @@
 #include "methuselah/docker_credentials.hpp"
-
 #include "methuselah/text_util.hpp"
 
 #include <algorithm>
+#include <arpa/inet.h>
 #include <array>
 #include <cstddef>
 #include <iterator>
 #include <string>
 #include <string_view>
 #include <utility>
-
-#include <arpa/inet.h>
 
 namespace methuselah {
 namespace {

@@ -1,5 +1,4 @@
 #include "methuselah/pinentry_server.hpp"
-
 #include "methuselah/assuan_text.hpp"
 #include "methuselah/macro_common.hpp"
 #include "methuselah/secure_memory.hpp"

@@ -1,10 +1,10 @@
-#include "methuselah/ui_session.hpp"
-
 #include "config.h"
+
 #include "hack_font.h"
 #include "methuselah/desktop_theme.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/signal_guard.hpp"
+#include "methuselah/ui_session.hpp"
 #include "methuselah/ui_theme.hpp"
 #include "shader_sdf.h"
 
@@ -13,14 +13,13 @@
 #define RAYGUI_IMPLEMENTATION
 #include "raygui.h"
 
-#include <spdlog/spdlog.h>
-
 #include <algorithm>
 #include <cmath>
 #include <cstdarg>
 #include <cstdio>
 #include <iostream>
 #include <memory>
+#include <spdlog/spdlog.h>
 #include <string_view>
 
 namespace methuselah {

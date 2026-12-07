@@ -1,16 +1,14 @@
 #include "config.h"
 
 #include "methuselah/credential_flow.hpp"
-
 #include "methuselah/macro_common.hpp"
 #include "methuselah/process_info.hpp"
 #include "methuselah/ui_session.hpp"
 
 #include <chrono>
 #include <cstdlib>
-#include <iostream>
-
 #include <fcntl.h>
+#include <iostream>
 #include <sys/stat.h>
 #include <unistd.h>
 

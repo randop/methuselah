@@ -1,5 +1,4 @@
 #include "methuselah/aws_credentials.hpp"
-
 #include "methuselah/text_util.hpp"
 
 #include <algorithm>
@@ -10,9 +9,8 @@
 #include <iterator>
 #include <numeric>
 #include <optional>
-#include <utility>
-
 #include <time.h>
+#include <utility>
 
 namespace methuselah {
 namespace {

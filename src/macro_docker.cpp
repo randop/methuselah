@@ -1,26 +1,23 @@
 #include "config.h"
 
-#include "methuselah/macros.hpp"
-
 #include "methuselah/credential_flow.hpp"
 #include "methuselah/docker_cli_verifier.hpp"
 #include "methuselah/docker_credentials.hpp"
 #include "methuselah/docker_signers.hpp"
 #include "methuselah/fd_io.hpp"
 #include "methuselah/macro_common.hpp"
+#include "methuselah/macros.hpp"
 #include "methuselah/path.hpp"
 #include "methuselah/process_info.hpp"
 #include "methuselah/secure_memory.hpp"
 #include "methuselah/text_util.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <cstdlib>
 #include <iostream>
 #include <optional>
+#include <spdlog/spdlog.h>
 #include <string>
 #include <string_view>
-
 #include <unistd.h>
 
 namespace methuselah {

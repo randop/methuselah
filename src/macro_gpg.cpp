@@ -1,13 +1,11 @@
 #include "config.h"
 
-#include "methuselah/macros.hpp"
-
 #include "methuselah/macro_common.hpp"
+#include "methuselah/macros.hpp"
 #include "methuselah/pinentry_server.hpp"
 
-#include <spdlog/spdlog.h>
-
 #include <cstdlib>
+#include <spdlog/spdlog.h>
 
 namespace methuselah {
 

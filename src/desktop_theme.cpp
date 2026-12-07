@@ -1,19 +1,15 @@
-#include "methuselah/desktop_theme.hpp"
-
 #include "config.h"
 
+#include "methuselah/desktop_theme.hpp"
 #include "methuselah/path.hpp"
 #include "methuselah/security.hpp"
 #include "methuselah/text_util.hpp"
 
+#include <algorithm>
+#include <array>
 #include <boost/property_tree/ini_parser.hpp>
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/xml_parser.hpp>
-
-#include <spdlog/spdlog.h>
-
-#include <algorithm>
-#include <array>
 #include <cerrno>
 #include <charconv>
 #include <chrono>
@@ -21,23 +17,23 @@
 #include <cstdint>
 #include <cstdlib>
 #include <exception>
+#include <fcntl.h>
 #include <filesystem>
 #include <fstream>
 #include <optional>
-#include <sstream>
-#include <string>
-#include <string_view>
-#include <system_error>
-#include <thread>
-#include <utility>
-#include <vector>
-
-#include <fcntl.h>
 #include <poll.h>
 #include <signal.h>
 #include <spawn.h>
+#include <spdlog/spdlog.h>
+#include <sstream>
+#include <string>
+#include <string_view>
 #include <sys/wait.h>
+#include <system_error>
+#include <thread>
 #include <unistd.h>
+#include <utility>
+#include <vector>
 
 namespace methuselah {
 

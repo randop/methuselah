@@ -5,6 +5,36 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.10] - 2026-12-07
+
+### Added
+- `methuselah doctor` checks the environment, configuration, credential-file
+  permissions, GnuPG setup, graphical display, trusted CLI installations,
+  pins, signer policies, and the Yama ptrace restriction. It is read-only,
+  and exits non-zero when it finds an error. On an interactive terminal,
+  automatic color is disabled by non-empty `NO_COLOR` or by `TERM=dumb`
+  (even when `NO_COLOR` is unset). Empty `NO_COLOR` does not disable color.
+
+- Doctor checks the optional `methuselah-gpg-wrapper` and
+  `methuselah-ssh-wrapper` scripts in `PATH`: executability, ownership,
+  group or other write access, and whether `methuselah` resolves to the
+  running helper.
+
+### Changed
+- An invalid `fps`, `project_tag`, or `theme` value in `[ui]` is still
+  rejected, but the message now lists the accepted values instead of repeating
+  the rejected one.
+
+### Fixed
+- Doctor checks pins against the CLI candidates it reported, rejects relative
+  Docker helper PATH matches, escapes diagnostic control characters, and
+  reports X11 configuration without claiming connectivity.
+- Doctor inspects and parses configuration through one file descriptor.
+  Top-level INI keys are ignored, and host sections without `gpgfile` are
+  reported. Git paths and permission advice now match Git helper behavior.
+- Host sections with no keys no longer hide a later matching section that
+  names a GPG file. Doctor still reports the empty section.
+
 ## [0.9.9] - 2026-12-02
 
 ### Added

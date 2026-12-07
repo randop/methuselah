@@ -3,13 +3,12 @@
 #include "methuselah/cli_verifier.hpp"
 #include "methuselah/security.hpp"
 
-#include <sys/types.h>
-
 #include <filesystem>
 #include <iosfwd>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/types.h>
 #include <vector>
 
 namespace methuselah {

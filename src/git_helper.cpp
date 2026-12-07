@@ -4,13 +4,12 @@
 #include <cctype>
 #include <cerrno>
 #include <cstddef>
-#include <string>
-#include <system_error>
-
 #include <fcntl.h>
 #include <spawn.h>
+#include <string>
 #include <sys/types.h>
 #include <sys/wait.h>
+#include <system_error>
 #include <unistd.h>
 
 namespace methuselah {

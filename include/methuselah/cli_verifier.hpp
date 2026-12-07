@@ -2,13 +2,12 @@
 
 #include "methuselah/security.hpp"
 
-#include <sys/stat.h>
-#include <sys/types.h>
-
 #include <filesystem>
 #include <optional>
 #include <string>
 #include <string_view>
+#include <sys/stat.h>
+#include <sys/types.h>
 #include <utility>
 #include <vector>
 
@@ -109,6 +108,12 @@ public:
     // is). Empty: no waiver.
     std::filesystem::path anonymous_exec_waiver_file;
   };
+
+  // Resolve a candidate with the runtime installation trust and name checks.
+  [[nodiscard]] static std::optional<std::filesystem::path>
+  trusted_installation(const std::filesystem::path &candidate,
+                       const TrustPolicy &trust,
+                       std::string_view required_name);
 
   virtual ~CliVerifier() = default;
 
