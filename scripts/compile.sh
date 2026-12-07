@@ -48,6 +48,12 @@ else
 fi
 export CMAKE_PREFIX_PATH
 
+export CMAKE_PREFIX_PATH="${OPT_PREFIX}/gpgme/current:${CMAKE_PREFIX_PATH}"
+export PKG_CONFIG_PATH="${OPT_PREFIX}/gpgme/current/lib/pkgconfig:${PKG_CONFIG_PATH}"
+
+# fix gpgme detection
+export PATH="$HOME/opt/gpgme/current/bin:$PATH"
+
 if [ ! -f ".build/build.ninja" ]; then
   rm -rf .build
   meson setup .build --buildtype=release --prefer-static --default-library=static
